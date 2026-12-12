@@ -934,7 +934,7 @@ Files outside the DigiDollar/Oracle directories that contain DD integration code
 ### src/qt/digidollarpositionswidget.cpp/h
 - `DigiDollarPositionsWidget` → displays DDTimeLock positions with lock status and health
 
-### src/digidollar/paymentlink.cpp/h
+### src/digidollar/paymentlink.cpp/h and paymentquery.cpp/h
 - [Payment links](doc/payment-links.md) → exact decimal amounts, URI encoding and parsing for DigiDollar requests
 
 ### src/qt/digidollarsendwidget.cpp/h
