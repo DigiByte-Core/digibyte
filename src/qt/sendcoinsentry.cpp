@@ -194,8 +194,13 @@ void SendCoinsEntry::setValue(const SendCoinsRecipient &value)
     ui->messageTextLabel->setText(details);
     ui->messageTextLabel->setVisible(!details.isEmpty());
     ui->messageLabel->setVisible(!details.isEmpty());
-    if (recipient.amount) ui->payAmount->setValue(recipient.amount);
-    else ui->payAmount->clear();
+    if (value.amount) {
+        ui->payAmount->setValue(value.amount);
+        // A previous draft's fee setting must not reduce a requested amount.
+        ui->checkboxSubtractFeeFromAmount->setChecked(value.fSubtractFeeFromAmount);
+    } else {
+        ui->payAmount->clear();
+    }
 }
 
 void SendCoinsEntry::setAddress(const QString &address)

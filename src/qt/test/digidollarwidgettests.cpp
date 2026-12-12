@@ -4724,7 +4724,8 @@ void DigiDollarWidgetTests::nativePaymentLinks()
 
     const QString address = EncodeDigiDollarAddressForNetwork(CChainParams::DIGIDOLLAR_ADDRESS_REGTEST);
     const QString link = "digidollar:" + address + "?amount=5.01&label=Rent%20%26%20deposit&message=INV-42";
-    const QString dgb = "digibyte:" + QString::fromStdString(EncodeDestination(PKHash{})) + "?amount=1";
+    const QString dgb_address = QString::fromStdString(EncodeDestination(PKHash{}));
+    const QString dgb = "digibyte:" + dgb_address + "?amount=1&label=Rent%20for%20Dec%202026&message=INV-43";
     server.uiReady();
     QFileOpenEvent file_open{QUrl{link}};
     QCoreApplication::sendEvent(&window, &file_open);
@@ -4764,9 +4765,18 @@ void DigiDollarWidgetTests::nativePaymentLinks()
     QTest::keyClick(pay_to, Qt::Key_V, Qt::ControlModifier);
     QCOMPARE(invoice_requests.size(), 2);
     QVERIFY(pay_to->text().isEmpty());
+    connect(&server, &PaymentServer::receivedPaymentRequest, &entry, &SendCoinsEntry::setValue);
+    entry.checkSubtractFeeFromAmount();
+    QVERIFY(entry.getValue().fSubtractFeeFromAmount);
     QApplication::clipboard()->setText(dgb);
     QVERIFY(QMetaObject::invokeMethod(&form, "onPasteAddressClicked"));
     QCOMPARE(dgb_requests, 1);
+    const auto payment = entry.getValue();
+    QCOMPARE(payment.address, dgb_address);
+    QCOMPARE(payment.amount, CAmount{COIN});
+    QCOMPARE(payment.label, QStringLiteral("Rent for Dec 2026"));
+    QCOMPARE(payment.message, QStringLiteral("INV-43"));
+    QVERIFY(!payment.fSubtractFeeFromAmount);
     QCOMPARE(address_box->text(), address);
     QApplication::clipboard()->setText(address);
     QVERIFY(QMetaObject::invokeMethod(&form, "onPasteAddressClicked"));

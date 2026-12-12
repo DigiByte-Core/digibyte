@@ -59,6 +59,8 @@ system. For an unpackaged build, use **File → Open URI** or paste the link.
    and asks before replacing a payment to the same address. It preserves a
    saved address book name and shows a conflicting link label separately.
    A suggested name for a new address can become an address book entry.
+   A fixed DGB amount starts with fee subtraction off so the recipient gets
+   the requested amount. You can change this before confirming.
 4. DD displays the link text separately from the local transaction note.
    Cancelling replacement keeps the current draft. The privacy setting hides
    the DD invoice text.
