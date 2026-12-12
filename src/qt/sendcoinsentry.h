@@ -54,6 +54,7 @@ public Q_SLOTS:
     void checkSubtractFeeFromAmount();
 
 Q_SIGNALS:
+    void paymentLinkPasted(const QString& uri);
     void removeEntry(SendCoinsEntry *entry);
     void useAvailableBalance(SendCoinsEntry* entry);
     void payAmountChanged();

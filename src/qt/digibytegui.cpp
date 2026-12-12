@@ -469,7 +469,7 @@ void DigiByteGUI::createActions()
     usedReceivingAddressesAction->setStatusTip(tr("Show the list of used receiving addresses and labels"));
 
     openAction = new QAction(tr("Open &URI…"), this);
-    openAction->setStatusTip(tr("Open a digibyte: URI"));
+    openAction->setStatusTip(tr("Open a DigiByte or DigiDollar payment link"));
 
     m_open_wallet_action = new QAction(tr("Open Wallet"), this);
     m_open_wallet_action->setEnabled(false);
@@ -890,6 +890,7 @@ void DigiByteGUI::addWallet(WalletModel* walletModel)
     }
 
     connect(wallet_view, &WalletView::outOfSyncWarningClicked, this, &DigiByteGUI::showModalOverlay);
+    connect(wallet_view, &WalletView::paymentLinkPasted, this, &DigiByteGUI::receivedURI);
     connect(wallet_view, &WalletView::transactionClicked, this, &DigiByteGUI::gotoHistoryPage);
     connect(wallet_view, &WalletView::coinsSent, this, &DigiByteGUI::gotoHistoryPage);
     connect(wallet_view, &WalletView::message, [this](const QString& title, const QString& message, unsigned int style) {
@@ -1595,7 +1596,7 @@ void DigiByteGUI::dropEvent(QDropEvent *event)
     {
         for (const QUrl &uri : event->mimeData()->urls())
         {
-            Q_EMIT receivedURI(uri.toString());
+            Q_EMIT receivedURI(uri.toString(QUrl::FullyEncoded));
         }
     }
     event->acceptProposedAction();
@@ -1624,6 +1625,18 @@ bool DigiByteGUI::handlePaymentRequest(const SendCoinsRecipient& recipient)
         return true;
     }
     return false;
+}
+
+bool DigiByteGUI::handleDigiDollarInvoice(const QString& uri)
+{
+    if (!walletFrame) return false;
+    showNormalIfMinimized();
+    if (!confirmDigiDollarExperimentalWarning() || !walletFrame->handleDigiDollarInvoice(uri)) {
+        return false;
+    }
+    digiDollarAction->setChecked(true);
+    m_current_wallet_tab_action = digiDollarAction;
+    return true;
 }
 
 void DigiByteGUI::setHDStatus(bool privkeyDisabled, int hdEnabled)

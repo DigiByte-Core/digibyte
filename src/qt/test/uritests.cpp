@@ -6,6 +6,7 @@
 
 #include <digidollar/paymentlink.h>
 #include <qt/guiutil.h>
+#include <qt/paymentlink.h>
 #include <qt/walletmodel.h>
 
 #include <QUrl>
@@ -122,4 +123,19 @@ void URITests::digiDollarLinks()
     link->amount_cents.reset();
     link->message.assign(MAX_PAYMENT_LINK_BYTES, 'x');
     QVERIFY(!FormatPaymentLink(*link));
+}
+
+void URITests::walletPaymentLinks()
+{
+    const QString prefix = QStringLiteral("digibyte:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W?");
+    SendCoinsRecipient recipient;
+    QVERIFY(PaymentLinks::ParseDigiByte(prefix + "amount=1000.00000000&label=Rent%20for%20Dec%202026&message=A%26B%3F", recipient));
+    QCOMPARE(recipient.amount, 1000 * COIN);
+    QCOMPARE(recipient.label, QStringLiteral("Rent for Dec 2026"));
+    QCOMPARE(recipient.message, QStringLiteral("A&B?"));
+    for (const auto* query : {"amount=1&amount=2", "amount=1&req-amount=2", "amount=0", "amount=-1",
+                             "label=%zz", "label=%FF", "amount=1.000000001", "req-unknown=1"}) {
+        QVERIFY2(!PaymentLinks::ParseDigiByte(prefix + query, recipient), query);
+        QCOMPARE(recipient.amount, 1000 * COIN);
+    }
 }

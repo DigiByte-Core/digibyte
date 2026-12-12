@@ -14,6 +14,7 @@ class URITests : public QObject
 private Q_SLOTS:
     void uriTests();
     void digiDollarLinks();
+    void walletPaymentLinks();
 };
 
 #endif // DIGIBYTE_QT_TEST_URITESTS_H

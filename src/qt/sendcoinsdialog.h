@@ -47,7 +47,7 @@ public:
     QWidget *setupTabChain(QWidget *prev);
 
     void setAddress(const QString &address);
-    void pasteEntry(const SendCoinsRecipient &rv);
+    bool pasteEntry(const SendCoinsRecipient &rv);
     bool handlePaymentRequest(const SendCoinsRecipient &recipient);
 
     // Only used for testing-purposes
@@ -62,6 +62,7 @@ public Q_SLOTS:
     void setBalance(const interfaces::WalletBalances& balances);
 
 Q_SIGNALS:
+    void paymentLinkPasted(const QString& uri);
     void coinsSent(const uint256& txid);
 
 private:

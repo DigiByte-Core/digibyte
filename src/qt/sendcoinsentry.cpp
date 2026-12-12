@@ -11,6 +11,7 @@
 #include <qt/addressbookpage.h>
 #include <qt/addresstablemodel.h>
 #include <qt/guiutil.h>
+#include <qt/paymentlink.h>
 #include <qt/optionsmodel.h>
 #include <qt/platformstyle.h>
 #include <qt/walletmodel.h>
@@ -33,6 +34,8 @@ SendCoinsEntry::SendCoinsEntry(const PlatformStyle *_platformStyle, QWidget *par
         ui->payToLayout->setSpacing(4);
 
     GUIUtil::setupAddressWidget(ui->payTo, this);
+    new PaymentLinks::PasteFilter(ui->payTo, ui->pasteButton);
+    ui->messageTextLabel->setTextFormat(Qt::PlainText);
 
     // Connect signals
     connect(ui->payAmount, &DigiByteAmountField::valueChanged, this, &SendCoinsEntry::payAmountChanged);
@@ -48,8 +51,12 @@ SendCoinsEntry::~SendCoinsEntry()
 
 void SendCoinsEntry::on_pasteButton_clicked()
 {
-    // Paste text from clipboard into recipient field
-    ui->payTo->setText(QApplication::clipboard()->text());
+    const QString text = QApplication::clipboard()->text().trimmed();
+    if (text.contains(':')) {
+        Q_EMIT paymentLinkPasted(text);
+        return;
+    }
+    ui->payTo->setText(text);
 }
 
 void SendCoinsEntry::on_addressBookButton_clicked()
@@ -67,6 +74,10 @@ void SendCoinsEntry::on_addressBookButton_clicked()
 
 void SendCoinsEntry::on_payTo_textChanged(const QString &address)
 {
+    ui->messageTextLabel->clear();
+    ui->messageTextLabel->hide();
+    ui->messageLabel->hide();
+    if (!recipient.address.isEmpty() && recipient.address != address) ui->addAsLabel->clear();
     updateLabel(address);
 }
 
@@ -151,7 +162,7 @@ SendCoinsRecipient SendCoinsEntry::getValue()
     recipient.address = ui->payTo->text();
     recipient.label = ui->addAsLabel->text();
     recipient.amount = ui->payAmount->value();
-    recipient.message = ui->messageTextLabel->text();
+    if (ui->messageTextLabel->text().isEmpty()) recipient.message.clear();
     recipient.fSubtractFeeFromAmount = (ui->checkboxSubtractFeeFromAmount->checkState() == Qt::Checked);
 
     return recipient;
@@ -172,18 +183,19 @@ QWidget *SendCoinsEntry::setupTabChain(QWidget *prev)
 void SendCoinsEntry::setValue(const SendCoinsRecipient &value)
 {
     recipient = value;
-    {
-        // message
-        ui->messageTextLabel->setText(recipient.message);
-        ui->messageTextLabel->setVisible(!recipient.message.isEmpty());
-        ui->messageLabel->setVisible(!recipient.message.isEmpty());
-
-        ui->addAsLabel->clear();
-        ui->payTo->setText(recipient.address); // this may set a label from addressbook
-        if (!recipient.label.isEmpty()) // if a label had been set from the addressbook, don't overwrite with an empty label
-            ui->addAsLabel->setText(recipient.label);
-        ui->payAmount->setValue(recipient.amount);
+    ui->payTo->setText(recipient.address);
+    ui->addAsLabel->clear();
+    QString details = recipient.message;
+    if (!updateLabel(recipient.address)) {
+        ui->addAsLabel->setText(recipient.label);
+    } else if (!recipient.label.isEmpty() && recipient.label != ui->addAsLabel->text()) {
+        details.prepend(tr("Payment link label: %1").arg(recipient.label) + (details.isEmpty() ? QString{} : QStringLiteral("\n")));
     }
+    ui->messageTextLabel->setText(details);
+    ui->messageTextLabel->setVisible(!details.isEmpty());
+    ui->messageLabel->setVisible(!details.isEmpty());
+    if (recipient.amount) ui->payAmount->setValue(recipient.amount);
+    else ui->payAmount->clear();
 }
 
 void SendCoinsEntry::setAddress(const QString &address)
@@ -199,7 +211,8 @@ void SendCoinsEntry::setAmount(const CAmount &amount)
 
 bool SendCoinsEntry::isClear()
 {
-    return ui->payTo->text().isEmpty();
+    return ui->payTo->text().isEmpty() && ui->addAsLabel->text().isEmpty() &&
+           ui->payAmount->value() == 0 && ui->messageTextLabel->text().isEmpty();
 }
 
 void SendCoinsEntry::setFocus()

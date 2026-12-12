@@ -604,6 +604,7 @@ SendCoinsEntry *SendCoinsDialog::addEntry()
     SendCoinsEntry *entry = new SendCoinsEntry(platformStyle, this);
     entry->setModel(model);
     ui->entries->addWidget(entry);
+    connect(entry, &SendCoinsEntry::paymentLinkPasted, this, &SendCoinsDialog::paymentLinkPasted);
     connect(entry, &SendCoinsEntry::removeEntry, this, &SendCoinsDialog::removeEntry);
     connect(entry, &SendCoinsEntry::useAvailableBalance, this, &SendCoinsDialog::useAvailableBalance);
     connect(entry, &SendCoinsEntry::payAmountChanged, this, &SendCoinsDialog::coinControlUpdateLabels);
@@ -682,36 +683,35 @@ void SendCoinsDialog::setAddress(const QString &address)
     entry->setAddress(address);
 }
 
-void SendCoinsDialog::pasteEntry(const SendCoinsRecipient &rv)
+bool SendCoinsDialog::pasteEntry(const SendCoinsRecipient &rv)
 {
-    if(!fNewRecipientAllowed)
-        return;
-
-    SendCoinsEntry *entry = nullptr;
-    // Replace the first entry if it is still unused
-    if(ui->entries->count() == 1)
-    {
-        SendCoinsEntry *first = qobject_cast<SendCoinsEntry*>(ui->entries->itemAt(0)->widget());
-        if(first->isClear())
-        {
-            entry = first;
+    if (!fNewRecipientAllowed) return false;
+    SendCoinsEntry* entry{nullptr};
+    for (int i = 0; i < ui->entries->count(); ++i) {
+        auto* current = qobject_cast<SendCoinsEntry*>(ui->entries->itemAt(i)->widget());
+        if (!current) continue;
+        if (current->isClear()) {
+            if (!entry) entry = current;
+            continue;
         }
+        const auto existing = current->getValue();
+        if (existing.address.isEmpty() ||
+            !(DecodeDestination(existing.address.toStdString()) == DecodeDestination(rv.address.toStdString()))) continue;
+        if (QMessageBox::question(this, tr("Payment link"),
+                                  tr("Replace the existing payment to this address?"),
+                                  QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return false;
+        entry = current;
+        break;
     }
-    if(!entry)
-    {
-        entry = addEntry();
-    }
-
+    if (!entry) entry = addEntry();
     entry->setValue(rv);
     updateTabsAndLabels();
+    return true;
 }
 
 bool SendCoinsDialog::handlePaymentRequest(const SendCoinsRecipient &rv)
 {
-    // Just paste the entry, all pre-checks
-    // are done in paymentserver.cpp.
-    pasteEntry(rv);
-    return true;
+    return pasteEntry(rv);
 }
 
 void SendCoinsDialog::setBalance(const interfaces::WalletBalances& balances)

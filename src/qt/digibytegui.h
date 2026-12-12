@@ -275,6 +275,7 @@ private:
 
 public Q_SLOTS:
     bool handlePaymentRequest(const SendCoinsRecipient& recipient);
+    bool handleDigiDollarInvoice(const QString& uri);
 
     /** Show incoming transaction notification for new transactions. */
     void incomingTransaction(const QString& date, const QString& amount, bool money_left_wallet, const QString& type, const QString& address, const QString& label, const QString& walletName);

@@ -5,6 +5,7 @@
 #include <qt/forms/ui_openuridialog.h>
 
 #include <qt/guiutil.h>
+#include <qt/paymentlink.h>
 #include <qt/platformstyle.h>
 #include <qt/sendcoinsrecipient.h>
 
@@ -30,14 +31,12 @@ OpenURIDialog::~OpenURIDialog()
 
 QString OpenURIDialog::getURI()
 {
-    return ui->uriEdit->text();
+    return ui->uriEdit->text().trimmed();
 }
 
 void OpenURIDialog::accept()
 {
-    SendCoinsRecipient rcp;
-    if (GUIUtil::parseDigiByteURI(getURI(), &rcp)) {
-        /* Only accept value URIs */
+    if (PaymentLinks::IsSupported(getURI())) {
         QDialog::accept();
     } else {
         ui->uriEdit->setValid(false);

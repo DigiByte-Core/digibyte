@@ -8,6 +8,7 @@
 #include <qt/walletmodel.h>
 #include <qt/clientmodel.h>
 #include <qt/guiutil.h>
+#include <qt/paymentlink.h>
 #include <qt/digibyteunits.h>
 #include <qt/digidollarcoincontroldialog.h>
 #include <qt/platformstyle.h>
@@ -232,7 +233,7 @@ void DigiDollarSendWidget::setupAddressSection()
         return QIcon(pixmap);
     };
     m_pasteAddressButton = new QToolButton(this);
-    m_pasteAddressButton->setToolTip(tr("Paste address from clipboard (Alt+P)"));
+    new PaymentLinks::PasteFilter(m_addressEdit, m_pasteAddressButton);
     m_pasteAddressButton->setIconSize(QSize(22, 22));
     m_pasteAddressButton->setShortcut(QKeySequence("Alt+P"));
     m_pasteAddressButton->setIcon(buttonIcon(":/icons/editpaste"));
@@ -256,6 +257,17 @@ void DigiDollarSendWidget::setupAddressSection()
     m_addressValidationLabel->setText(tr("Enter a valid DigiDollar address (DD, TD, or RD prefix)"));
     m_addressValidationLabel->setWordWrap(true);
     m_addressLayout->addWidget(m_addressValidationLabel, 1, 1);
+    m_invoiceNotice = new QLabel(this);
+    m_invoiceNotice->setObjectName("invoiceNotice");
+    m_invoiceNotice->setTextFormat(Qt::PlainText);
+    m_invoiceNotice->setWordWrap(true);
+    m_invoiceNotice->hide();
+    m_addressLayout->addWidget(m_invoiceNotice, 2, 1);
+    const auto clear_notice = [this] {
+        m_invoiceNotice->clear();
+        m_invoiceNotice->hide();
+    };
+    connect(m_addressEdit, &QLineEdit::textChanged, this, clear_notice);
 
     m_mainLayout->addWidget(m_addressFrame);
 }
@@ -281,6 +293,10 @@ void DigiDollarSendWidget::setupAmountSection()
 
     m_amountEdit = new QLineEdit(this);
     m_amountEdit->setObjectName("amountEdit");
+    connect(m_amountEdit, &QLineEdit::textChanged, this, [this] {
+        m_invoiceNotice->clear();
+        m_invoiceNotice->hide();
+    });
     m_amountEdit->setValidator(m_amountValidator);
     m_amountEdit->setPlaceholderText("0.00");
     m_amountEdit->setToolTip(tr("The amount of DigiDollar to send.\n\n• Minimum: 1.00 $DD\n• Maximum: 100,000.00 $DD\n• Up to 2 decimal places (cents)"));
@@ -721,9 +737,37 @@ void DigiDollarSendWidget::onUseAvailableBalanceClicked()
     }
 }
 
+bool DigiDollarSendWidget::handleInvoiceLink(const QString& uri)
+{
+    const auto invoice = PaymentLinks::ParseDigiDollar(uri);
+    if (!invoice || !m_addressEdit->isEnabled()) return false;
+    if ((!m_addressEdit->text().isEmpty() || !m_amountEdit->text().isEmpty() || !m_noteEdit->text().isEmpty()) &&
+        QMessageBox::question(this, tr("Payment link"), tr("Replace the current DigiDollar payment draft?"),
+                              QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return false;
+
+    m_addressEdit->clear();
+    m_amountEdit->clear();
+    m_addressEdit->setText(QString::fromStdString(invoice->address));
+    if (invoice->amount_cents) {
+        m_amountEdit->setText(QString::fromStdString(DigiDollar::FormatDDAmountDollars(*invoice->amount_cents)));
+    }
+    QStringList details;
+    if (!invoice->label.empty()) details.push_back(tr("Label: %1").arg(QString::fromStdString(invoice->label)));
+    if (!invoice->message.empty()) details.push_back(tr("Message: %1").arg(QString::fromStdString(invoice->message)));
+    m_invoiceNotice->setText(details.join(QLatin1Char('\n')));
+    m_invoiceNotice->setVisible(!m_privacy && !details.empty());
+    updateSendButton();
+    return true;
+}
+
 void DigiDollarSendWidget::onPasteAddressClicked()
 {
-    m_addressEdit->setText(QApplication::clipboard()->text());
+    const QString text = QApplication::clipboard()->text().trimmed();
+    if (text.contains(':')) {
+        Q_EMIT paymentLinkPasted(text);
+        return;
+    }
+    m_addressEdit->setText(text);
     onAddressChanged();
 }
 
@@ -1492,6 +1536,7 @@ QString DigiDollarSendWidget::successMessageForTesting(const QString& txid, doub
 void DigiDollarSendWidget::setPrivacy(bool privacy)
 {
     m_privacy = privacy;
+    m_invoiceNotice->setVisible(!privacy && !m_invoiceNotice->text().isEmpty());
     updateBalance();
     if (m_privacy) {
         m_usdEquivalentValue->setText(maskValue(formatUSDAmount(0)));

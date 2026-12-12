@@ -562,6 +562,7 @@ void DigiByteApplication::initializeResult(bool success, interfaces::BlockAndHea
         // digibyte: URIs or payment requests:
         if (paymentServer) {
             connect(paymentServer, &PaymentServer::receivedPaymentRequest, window, &DigiByteGUI::handlePaymentRequest);
+            connect(paymentServer, &PaymentServer::receivedDigiDollarInvoice, window, &DigiByteGUI::handleDigiDollarInvoice);
             connect(window, &DigiByteGUI::receivedURI, paymentServer, &PaymentServer::handleURIOrFile);
             connect(paymentServer, &PaymentServer::message, [this](const QString& title, const QString& message, unsigned int style) {
                 window->message(title, message, style);

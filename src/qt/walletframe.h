@@ -41,6 +41,7 @@ public:
     void removeAllWallets();
 
     bool handlePaymentRequest(const SendCoinsRecipient& recipient);
+    bool handleDigiDollarInvoice(const QString& uri);
 
     void showOutOfSyncWarning(bool fShow);
 

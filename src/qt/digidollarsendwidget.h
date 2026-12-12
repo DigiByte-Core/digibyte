@@ -58,6 +58,7 @@ public:
     void setWalletModel(WalletModel* model);
     void setClientModel(ClientModel* model);
     void updateView();
+    bool handleInvoiceLink(const QString& uri);
 
     /** Test hook for exercising coin-control summary/preflight state without opening the modal dialog. */
     void setSelectedDigiDollarInputsForTesting(const std::vector<COutPoint>& inputs);
@@ -67,6 +68,7 @@ public:
     QString successMessageForTesting(const QString& txid, double amount) const;
 
 Q_SIGNALS:
+    void paymentLinkPasted(const QString& uri);
     /** Fired when a message should be reported to the user */
     void message(const QString &title, const QString &message, unsigned int style);
 
@@ -148,6 +150,7 @@ private:
     QToolButton* m_pasteAddressButton;
     QToolButton* m_addressBookButton;
     QLabel* m_addressValidationLabel;
+    QLabel* m_invoiceNotice{nullptr};
 
     // Amount section
     QFrame* m_amountFrame;

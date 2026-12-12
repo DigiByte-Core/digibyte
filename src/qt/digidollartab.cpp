@@ -16,6 +16,7 @@
 #include <qt/platformstyle.h>
 
 #include <QTabWidget>
+#include <QMessageBox>
 #include <QTabBar>
 #include <QVBoxLayout>
 #include <QTimer>
@@ -155,6 +156,7 @@ void DigiDollarTab::connectSignals()
     }
 
     if (m_sendWidget) {
+        connect(m_sendWidget, &DigiDollarSendWidget::paymentLinkPasted, this, &DigiDollarTab::paymentLinkPasted);
         connect(m_sendWidget, &DigiDollarSendWidget::message,
                 this, &DigiDollarTab::message);
     }
@@ -233,6 +235,18 @@ void DigiDollarTab::setClientModel(ClientModel* model)
         m_positionsWidget->setClientModel(model);
     if (m_transactionsWidget)
         m_transactionsWidget->setClientModel(model);
+}
+
+bool DigiDollarTab::handleInvoiceLink(const QString& uri)
+{
+    if (!m_activated) checkActivationStatus();
+    if (!m_activated) {
+        Q_EMIT message(tr("Payment link"), tr("DigiDollar is not active on this network."), QMessageBox::Warning);
+        return false;
+    }
+    if (!m_sendWidget->handleInvoiceLink(uri)) return false;
+    m_tabWidget->setCurrentWidget(m_sendWidget);
+    return true;
 }
 
 void DigiDollarTab::updateView()
