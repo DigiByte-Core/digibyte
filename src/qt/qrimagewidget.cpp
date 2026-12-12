@@ -32,12 +32,17 @@ QRImageWidget::QRImageWidget(QWidget* parent)
 
 bool QRImageWidget::setQR(const QString& data, const QString& text)
 {
+    return setQR(data, text, MAX_URI_LENGTH);
+}
+
+bool QRImageWidget::setQR(const QString& data, const QString& text, int max_uri_length)
+{
 #ifdef USE_QRCODE
     setText("");
     if (data.isEmpty()) return false;
 
     // limit length
-    if (data.length() > MAX_URI_LENGTH) {
+    if (data.length() > max_uri_length) {
         setText(tr("Resulting URI too long, try to reduce the text for label / message."));
         return false;
     }

@@ -3361,7 +3361,7 @@ void DigiDollarWidgetTests::digiDollarAmountLabelsUseCurrencyPrefix()
     QCOMPARE(redeemable->text(), QStringLiteral("0.00 $DD"));
 
     SendCoinsRecipient recipient;
-    recipient.address = QStringLiteral("RDrequestTestAddress");
+    recipient.address = EncodeDigiDollarAddressForNetwork(CChainParams::DIGIDOLLAR_ADDRESS_REGTEST);
     recipient.amount = 12345;
     DigiDollarReceiveRequestDialog requestDialog;
     requestDialog.setInfo(recipient);
@@ -4674,7 +4674,7 @@ void DigiDollarWidgetTests::ddReceiveRequestDialogFormatsURIAndAmount()
 #endif
 
     SendCoinsRecipient recipient;
-    recipient.address = QStringLiteral("RDrequestTestAddress");
+    recipient.address = EncodeDigiDollarAddressForNetwork(CChainParams::DIGIDOLLAR_ADDRESS_REGTEST);
     recipient.label = QStringLiteral("invoice 42");
     recipient.message = QStringLiteral("DGB-equivalent DD request");
     recipient.amount = 12345;
@@ -4685,7 +4685,7 @@ void DigiDollarWidgetTests::ddReceiveRequestDialogFormatsURIAndAmount()
     QString uri_text;
     QString amount_text;
     for (QLabel* label : dialog.findChildren<QLabel*>()) {
-        if (label->text().contains(QStringLiteral("digidollar:RDrequestTestAddress"))) {
+        if (label->text().contains(QStringLiteral("digidollar:") + recipient.address)) {
             uri_text = label->text();
         }
         if (label->text() == QStringLiteral("123.45 $DD")) {
@@ -4693,11 +4693,11 @@ void DigiDollarWidgetTests::ddReceiveRequestDialogFormatsURIAndAmount()
         }
     }
 
-    QVERIFY2(uri_text.contains(QStringLiteral("digidollar:RDrequestTestAddress?")),
+    QVERIFY2(uri_text.contains(QStringLiteral("digidollar:") + recipient.address + QLatin1Char('?')),
              "DD receive request dialog must use the digidollar URI scheme");
     QVERIFY2(uri_text.contains(QStringLiteral("label=invoice%2042")),
              "DD receive request dialog must percent-encode labels");
-    QVERIFY2(uri_text.contains(QStringLiteral("amount=123.45000000")),
+    QVERIFY2(uri_text.contains(QStringLiteral("amount=123.45&")),
              "DD receive request dialog must encode cents as decimal DD units");
     QVERIFY2(uri_text.contains(QStringLiteral("message=DGB-equivalent%20DD%20request")),
              "DD receive request dialog must percent-encode messages");
