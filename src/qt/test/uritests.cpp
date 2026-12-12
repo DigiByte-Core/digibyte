@@ -103,6 +103,7 @@ void URITests::digiDollarLinks()
     QVERIFY(link && link->amount_cents == 100000);
     QVERIFY(link->address == address && link->label == "Rent for Dec 2026");
     QVERIFY(link->message == "\xe2\x82\xac & #?");
+    QVERIFY(FormatPaymentQuery(*link) == details);
     QVERIFY(FormatPaymentLink(*link) == base + details);
     link = ParsePaymentLink(base + "?label=A%2BB&amount=123.45000000");
     QVERIFY(link && link->amount_cents == 12345 && link->label == "A+B");

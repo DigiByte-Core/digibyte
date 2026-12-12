@@ -126,14 +126,11 @@ std::optional<PaymentLink> ParsePaymentLink(std::string_view uri)
     return link;
 }
 
-std::optional<std::string> FormatPaymentLink(const PaymentLink& request)
+std::optional<std::string> FormatPaymentQuery(const PaymentLink& request)
 {
-    if (request.address.empty() || request.address.size() > MAX_PAYMENT_LINK_BYTES ||
-        request.label.size() > MAX_PAYMENT_LINK_BYTES || request.message.size() > MAX_PAYMENT_LINK_BYTES ||
-        !CDigiDollarAddress::IsValidDigiDollarAddress(request.address) ||
+    if (request.label.size() > MAX_PAYMENT_LINK_BYTES || request.message.size() > MAX_PAYMENT_LINK_BYTES ||
         !ValidText(request.label) || !ValidText(request.message)) return std::nullopt;
-    std::string uri{PAYMENT_SCHEME};
-    uri += request.address;
+    std::string uri;
     char separator{'?'};
     const auto append = [&](const char* name, const std::string& value) {
         uri += separator;
@@ -150,6 +147,15 @@ std::optional<std::string> FormatPaymentLink(const PaymentLink& request)
     if (!request.message.empty()) append("message", request.message);
     if (uri.size() > MAX_PAYMENT_LINK_BYTES) return std::nullopt;
     return uri;
+}
+
+std::optional<std::string> FormatPaymentLink(const PaymentLink& request)
+{
+    if (request.address.size() > MAX_PAYMENT_LINK_BYTES ||
+        !CDigiDollarAddress::IsValidDigiDollarAddress(request.address)) return std::nullopt;
+    const auto query = FormatPaymentQuery(request);
+    if (!query || PAYMENT_SCHEME.size() + request.address.size() + query->size() > MAX_PAYMENT_LINK_BYTES) return std::nullopt;
+    return std::string{PAYMENT_SCHEME} + request.address + *query;
 }
 
 } // namespace DigiDollar

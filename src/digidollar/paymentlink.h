@@ -34,6 +34,8 @@ using PaymentParameters = std::map<std::string, std::string>;
 std::optional<PaymentParameters> DecodePaymentQuery(std::string_view query);
 /** Read standard fields, leaving unrecognized parameters for the caller to reject. */
 std::optional<PaymentLink> ReadPaymentFields(std::string_view address, PaymentParameters& fields);
+/** Encode just the optional fields, including the leading question mark if present. */
+std::optional<std::string> FormatPaymentQuery(const PaymentLink& request);
 /** These helpers are network independent. Callers must validate the address on the active chain. */
 std::optional<PaymentLink> ParsePaymentLink(std::string_view uri);
 std::optional<std::string> FormatPaymentLink(const PaymentLink& request);
