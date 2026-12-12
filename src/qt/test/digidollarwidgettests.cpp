@@ -24,6 +24,8 @@
 #include <qt/clientmodel.h>
 #include <qt/optionsmodel.h>
 #include <qt/platformstyle.h>
+#include <qt/paymentserver.h>
+#include <qt/sendcoinsentry.h>
 #include <qt/recentrequeststablemodel.h>
 #include <qt/walletmodel.h>
 #include <qt/digidollaroverviewwidget.h>
@@ -56,6 +58,8 @@
 #include <optional>
 
 #include <QApplication>
+#include <QClipboard>
+#include <QFileOpenEvent>
 #include <QColor>
 #include <QCoreApplication>
 #include <QDialog>
@@ -4702,6 +4706,72 @@ void DigiDollarWidgetTests::ddReceiveRequestDialogFormatsURIAndAmount()
     QVERIFY2(uri_text.contains(QStringLiteral("message=DGB-equivalent%20DD%20request")),
              "DD receive request dialog must percent-encode messages");
     QCOMPARE(amount_text, QStringLiteral("123.45 $DD"));
+}
+
+void DigiDollarWidgetTests::nativePaymentLinks()
+{
+    BasicTestingSetup test{ChainType::REGTEST};
+    const std::unique_ptr<const PlatformStyle> style{PlatformStyle::instantiate("other")};
+    DigiDollarSendWidget form(style.get());
+    QObject window;
+    PaymentServer server(&window, /*startLocalServer=*/false);
+    QSignalSpy invoice_requests(&server, &PaymentServer::receivedDigiDollarInvoice);
+    int dgb_requests{0};
+    connect(&server, &PaymentServer::receivedPaymentRequest, &form, [&](const SendCoinsRecipient& recipient) {
+        ++dgb_requests;
+        QCOMPARE(recipient.amount, CAmount{COIN});
+    });
+
+    const QString address = EncodeDigiDollarAddressForNetwork(CChainParams::DIGIDOLLAR_ADDRESS_REGTEST);
+    const QString link = "digidollar:" + address + "?amount=5.01&label=Rent%20%26%20deposit&message=INV-42";
+    const QString dgb = "digibyte:" + QString::fromStdString(EncodeDestination(PKHash{})) + "?amount=1";
+    server.uiReady();
+    QFileOpenEvent file_open{QUrl{link}};
+    QCoreApplication::sendEvent(&window, &file_open);
+    QCOMPARE(invoice_requests.size(), 1);
+    QCOMPARE(invoice_requests.first().first().toString(), link);
+    QCOMPARE(dgb_requests, 0);
+    QVERIFY(form.handleInvoiceLink(link));
+    auto* address_box = form.findChild<QLineEdit*>("addressEdit");
+    auto* amount_box = form.findChild<QLineEdit*>("amountEdit");
+    auto* notice = form.findChild<QLabel*>("invoiceNotice");
+    auto* note = form.findChild<QLineEdit*>("noteEdit");
+    QVERIFY(address_box && amount_box && notice && note);
+    QCOMPARE(address_box->text(), address);
+    QCOMPARE(amount_box->text(), QStringLiteral("5.01"));
+    QVERIFY(!address_box->isReadOnly() && !amount_box->isReadOnly());
+    QVERIFY(notice->text().contains("Rent & deposit"));
+    QVERIFY(notice->text().contains("INV-42"));
+    QVERIFY(note->text().isEmpty());
+    form.setPrivacy(true);
+    QVERIFY(notice->isHidden());
+    form.setPrivacy(false);
+    QVERIFY(!notice->isHidden());
+    server.handleURIOrFile(link + "&amount=100");
+    server.handleURIOrFile(link + "&req-unknown=1");
+    server.handleURIOrFile("digidollar:" + EncodeDigiDollarAddressForNetwork(CChainParams::DIGIDOLLAR_ADDRESS));
+    QCOMPARE(invoice_requests.size(), 1);
+    QCOMPARE(amount_box->text(), QStringLiteral("5.01"));
+    server.handleURIOrFile(dgb + "&amount=2");
+    QCOMPARE(dgb_requests, 0);
+
+    SendCoinsEntry entry(style.get());
+    auto* pay_to = entry.findChild<QLineEdit*>("payTo");
+    QVERIFY(pay_to);
+    connect(&entry, &SendCoinsEntry::paymentLinkPasted, &server, &PaymentServer::handleURIOrFile);
+    connect(&form, &DigiDollarSendWidget::paymentLinkPasted, &server, &PaymentServer::handleURIOrFile);
+    QApplication::clipboard()->setText(link);
+    QTest::keyClick(pay_to, Qt::Key_V, Qt::ControlModifier);
+    QCOMPARE(invoice_requests.size(), 2);
+    QVERIFY(pay_to->text().isEmpty());
+    QApplication::clipboard()->setText(dgb);
+    QVERIFY(QMetaObject::invokeMethod(&form, "onPasteAddressClicked"));
+    QCOMPARE(dgb_requests, 1);
+    QCOMPARE(address_box->text(), address);
+    QApplication::clipboard()->setText(address);
+    QVERIFY(QMetaObject::invokeMethod(&form, "onPasteAddressClicked"));
+    QCOMPARE(address_box->text(), address);
+    QApplication::clipboard()->clear();
 }
 
 void DigiDollarWidgetTests::ddReceiveRejectsMalformedRequestAmount()
