@@ -31,9 +31,8 @@ env:
 
 jobs:
   macos-native-arm64:
-    name: 'macOS 14 native, ARM64, Qt GUI, with depends, unit tests, functional tests'
-    # Use latest M1 runner
-    runs-on: macos-14
+    name: 'macOS 15 native, ARM64, Qt GUI, with depends, unit tests, functional tests'
+    runs-on: macos-15
 
     # No need to run on the read-only mirror, unless it is a PR.
     if: github.repository != 'digibyte-core/gui' || github.event_name == 'pull_request'
