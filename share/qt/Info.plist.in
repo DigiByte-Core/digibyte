@@ -55,6 +55,7 @@
       <key>CFBundleURLSchemes</key>
       <array>
         <string>digibyte</string>
+        <string>digidollar</string>
       </array>
     </dict>
   </array>
