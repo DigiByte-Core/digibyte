@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 #include <qt/test/uritests.h>
 
+#include <digidollar/paymentlink.h>
 #include <qt/guiutil.h>
 #include <qt/walletmodel.h>
 
@@ -89,4 +90,36 @@ void URITests::uriTests()
     QVERIFY(rv.address == QString("175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W"));
     QVERIFY(rv.amount == 10000000000LL);
     QVERIFY(rv.label == QString("%3F"));
+}
+
+void URITests::digiDollarLinks()
+{
+    using namespace DigiDollar;
+    const std::string address{"RD1aHLbY2KTgFifZmF2hQiVNYcUkw5YCZkfEw4L7yErkV35nFtZN"};
+    const std::string base{"digidollar:" + address};
+    const std::string details{"?amount=1000.00&label=Rent%20for%20Dec%202026&message=%E2%82%AC%20%26%20%23%3F"};
+    auto link = ParsePaymentLink(base + details);
+    QVERIFY(link && link->amount_cents == 100000);
+    QVERIFY(link->address == address && link->label == "Rent for Dec 2026");
+    QVERIFY(link->message == "\xe2\x82\xac & #?");
+    QVERIFY(FormatPaymentLink(*link) == base + details);
+    link = ParsePaymentLink(base + "?label=A%2BB&amount=123.45000000");
+    QVERIFY(link && link->amount_cents == 12345 && link->label == "A+B");
+    QVERIFY(FormatPaymentLink(*link) == base + "?amount=123.45&label=A%2BB");
+    link = ParsePaymentLink(base);
+    QVERIFY(link && !link->amount_cents && FormatPaymentLink(*link) == base);
+    QVERIFY(ParsePaymentLink(base + "?amount=1"));
+    QVERIFY(ParsePaymentLink(base + "?amount=100000.00"));
+    QVERIFY(!ParsePaymentLink("digidollar:invalid"));
+    for (const auto* query : {"amount=0.99", "amount=100000.01", "amount=1.001", "amount=1e2",
+                             "amount=1&%61mount=2", "amount=-1", "amount=", "amount=1&",
+                             "label=%", "label=%00", "message=%FF", "label=%C0%AF", "label=A#B",
+                             "req-unknown=1", "unknown=2"}) {
+        QVERIFY2(!ParsePaymentLink(base + "?" + query), query);
+    }
+    link->amount_cents = 99;
+    QVERIFY(!FormatPaymentLink(*link));
+    link->amount_cents.reset();
+    link->message.assign(MAX_PAYMENT_LINK_BYTES, 'x');
+    QVERIFY(!FormatPaymentLink(*link));
 }
