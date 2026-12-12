@@ -161,6 +161,7 @@ DIGIBYTE_CORE_H = \
   deploymentinfo.h \
   deploymentstatus.h \
   digidollar/amount.h \
+  digidollar/paymentlink.h \
   digidollar/digidollar.h \
   digidollar/scripts.h \
   digidollar/txbuilder.h \
@@ -755,6 +756,7 @@ libdigibyte_common_a_SOURCES = \
   core_write.cpp \
   deploymentinfo.cpp \
   digidollar/amount.cpp \
+  digidollar/paymentlink.cpp \
   digidollar/digidollar.cpp \
   digidollar/scripts.cpp \
   digidollar/txbuilder.cpp \
