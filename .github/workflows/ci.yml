@@ -33,6 +33,9 @@ jobs:
   macos-native-arm64:
     name: 'macOS 15 native, ARM64, Qt GUI, with depends, unit tests, functional tests'
     runs-on: macos-15
+    env:
+      # Qt 5.15.10 bundles libpng that still includes <fp.h>.
+      DEVELOPER_DIR: /Applications/Xcode_16.2.app/Contents/Developer
 
     # No need to run on the read-only mirror, unless it is a PR.
     if: github.repository != 'digibyte-core/gui' || github.event_name == 'pull_request'
