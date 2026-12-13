@@ -268,6 +268,51 @@ BOOST_AUTO_TEST_CASE(transfer_fee_error_uses_estimated_dgb_amount)
     }
 }
 
+BOOST_AUTO_TEST_CASE(transfer_preview_includes_dgb_inputs_and_limits_the_signed_fee)
+{
+    {
+        LOCK(m_wallet.cs_wallet);
+        m_wallet.SetWalletFlag(WALLET_FLAG_DESCRIPTORS);
+        m_wallet.SetupDescriptorScriptPubKeyMans();
+    }
+    DigiDollarWallet dd_wallet(&m_wallet);
+    auto token = MakeMintLikeTx();
+    AddConfirmedWalletTx(*this, m_wallet, token);
+    dd_wallet.AddDDUTXO(COutPoint(token->GetHash(), 1), 1000);
+    const std::vector<std::pair<CDigiDollarAddress, CAmount>> recipients{
+        {MakeValidDDAddress(), 501}, {MakeValidDDAddress(), 209}};
+    DDTransferPlan plan;
+    std::string error, txid;
+    BOOST_CHECK(!dd_wallet.PlanFundedDigiDollarTransfer(recipients, plan, error));
+
+    const auto dest = getNewDestination(m_wallet, OutputType::BECH32);
+    const auto fund = [&](size_t count, CAmount amount) {
+        CMutableTransaction tx;
+        tx.vin.emplace_back(COutPoint(RandHash(), 0));
+        tx.vout.assign(count, CTxOut(amount, GetScriptForDestination(dest)));
+        AddConfirmedWalletTx(*this, m_wallet, MakeTransactionRef(std::move(tx)));
+    };
+    fund(1, COIN);
+    BOOST_REQUIRE_MESSAGE(dd_wallet.PlanFundedDigiDollarTransfer(recipients, plan, error), error);
+    const CAmount confirmed_fee = plan.estimated_fee;
+
+    // Smaller DGB coins arriving while the confirmation is open change the fee.
+    fund(10, 13 * COIN / 1000);
+    DigiDollar::TxBuilderTransferParams params;
+    BOOST_REQUIRE_MESSAGE(dd_wallet.PlanFundedDigiDollarTransfer(recipients, plan, error, nullptr, &params), error);
+    BOOST_REQUIRE_EQUAL(params.feeUtxos.size(), 11U);
+    BOOST_CHECK_GT(plan.estimated_fee, confirmed_fee);
+    BOOST_CHECK_EQUAL(plan.dd_change, 290);
+    params.spenderKey.MakeNewKey(true);
+    params.dgbChangeDest = dest;
+    const auto built = DigiDollar::TransferTxBuilder(Params(), 1, 1).BuildTransferTransaction(params);
+    BOOST_REQUIRE_MESSAGE(built.success, built.error);
+    BOOST_CHECK_EQUAL(plan.estimated_fee, 113 * COIN / 100 - CTransaction(built.tx).GetValueOut());
+    BOOST_CHECK(!dd_wallet.TransferDigiDollarMany(recipients, txid, error, nullptr, nullptr, "", confirmed_fee));
+    BOOST_CHECK_MESSAGE(error.find("fee increased") != std::string::npos, error);
+    BOOST_CHECK(txid.empty());
+}
+
 BOOST_AUTO_TEST_CASE(w17_07_selected_dd_input_planner_accepts_owned_input_and_reports_change)
 {
     DigiDollarWallet dd_wallet(/*wallet=*/nullptr);

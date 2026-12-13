@@ -61,7 +61,8 @@ bool PreflightDDTransferCapacity(const DigiDollar::TxBuilderTransferParams& para
                                  CAmount total_dd_out,
                                  std::string& error,
                                  size_t* projected_vsize = nullptr,
-                                 CAmount* projected_fee = nullptr)
+                                 CAmount* projected_fee = nullptr,
+                                 CAmount* transfer_fee = nullptr)
 {
     std::vector<CAmount> dd_output_amounts;
     dd_output_amounts.reserve(params.recipients.size() + 1);
@@ -97,6 +98,13 @@ bool PreflightDDTransferCapacity(const DigiDollar::TxBuilderTransferParams& para
         change_script << OP_1 << std::vector<unsigned char>(32, 0);
         projected.vout.push_back(CTxOut(0, change_script));
     }
+    // The transfer builder fixes its fee before adding DGB change and metadata.
+    // Keep using the larger, complete projection for funding and relay checks.
+    const auto fee_for_size = [](size_t size) {
+        return std::max<CAmount>(static_cast<CAmount>(size) * MIN_DD_TRANSFER_FEE_RATE / 1000, MIN_DD_TRANSFER_FEE);
+    };
+    if (transfer_fee) *transfer_fee = fee_for_size(DigiDollar::EstimateTransactionVSize(projected));
+
     // Worst-case DGB fee change output; including it makes the preflight deterministic and conservative.
     projected.vout.push_back(CTxOut(1, CScript() << OP_0 << std::vector<unsigned char>(20, 0)));
     projected.vout.push_back(CTxOut(0, metadata));
@@ -108,9 +116,8 @@ bool PreflightDDTransferCapacity(const DigiDollar::TxBuilderTransferParams& para
                           weight, static_cast<unsigned>(vsize), MAX_STANDARD_TX_WEIGHT);
         return false;
     }
-    const CAmount fee = std::max<CAmount>((static_cast<CAmount>(vsize) * MIN_DD_TRANSFER_FEE_RATE) / 1000, MIN_DD_TRANSFER_FEE);
     if (projected_vsize) *projected_vsize = vsize;
-    if (projected_fee) *projected_fee = fee;
+    if (projected_fee) *projected_fee = fee_for_size(vsize);
     return true;
 }
 } // namespace
@@ -1580,7 +1587,7 @@ bool DigiDollarWallet::TransferDigiDollarMany(const std::vector<std::pair<CDigiD
                                              std::string& txid, std::string& error,
                                              CAmount* dd_change_out,
                                              const std::vector<COutPoint>* preset_dd_inputs,
-                                             const std::string& comment) {
+                                             const std::string& comment, std::optional<CAmount> max_fee) {
     auto locks = LockDDWallet();
     // Clear previous results
     txid.clear();
@@ -1596,12 +1603,17 @@ bool DigiDollarWallet::TransferDigiDollarMany(const std::vector<std::pair<CDigiD
         }
 
         DDTransferPlan plan;
-        if (!PlanDigiDollarTransfer(recipients, plan, error, preset_dd_inputs)) {
+        DigiDollar::TxBuilderTransferParams params;
+        if (!PlanFundedDigiDollarTransfer(recipients, plan, error, preset_dd_inputs, &params)) {
             LogPrintf("DigiDollar: Transfer planning failed - %s\n", error);
             return false;
         }
         const CAmount totalAmount = plan.total_amount;
         const CAmount selectedDDTotal = plan.selected_dd_total;
+        if (max_fee && plan.estimated_fee > *max_fee) {
+            error = "The DGB network fee increased. Review the payment again.";
+            return false;
+        }
 
         // Check balance using new balance tracking
         CAmount currentBalance = GetTotalDDBalance();
@@ -1617,55 +1629,6 @@ bool DigiDollarWallet::TransferDigiDollarMany(const std::vector<std::pair<CDigiD
                      static_cast<long long>(currentBalance), static_cast<long long>(totalAmount));
             return false;
         }
-
-        DigiDollar::TxBuilderTransferParams params;
-        params.recipients = plan.recipients;
-        // DigiDollar transactions MUST pay at least 0.1 DGB fee to miners
-        params.feeRate = 35000000; // 0.35 DGB/kB = 0.105 DGB for 300 byte tx
-        params.ddUtxos = plan.dd_utxos;
-        params.ddAmounts = plan.dd_amounts;
-        LogPrint(BCLog::DIGIDOLLAR, "DigiDollar: Transfer - Selected %zu DD UTXOs totaling %lld cents\n",
-                  plan.dd_amounts.size(), static_cast<long long>(selectedDDTotal));
-
-        size_t projected_vsize = plan.projected_vsize;
-        CAmount estimatedFee = plan.estimated_fee;
-        LogPrint(BCLog::DIGIDOLLAR, "DigiDollar: Preflight projected transfer size: %u vB, fee: %lld sats (%.8f DGB)\n",
-                  static_cast<unsigned>(projected_vsize), static_cast<long long>(estimatedFee), estimatedFee / 100000000.0);
-
-        // Select DGB UTXOs for fees. Re-run preflight after selection because the
-        // number of fee inputs affects vsize and therefore the required fee.
-        std::vector<COutPoint> exclude_dd_utxos = params.ddUtxos;
-        std::vector<CAmount> fee_amounts;
-        std::string preflight_error;
-        CAmount selectedFeeTotal = 0;
-        for (int attempt = 0; attempt < 3; ++attempt) {
-            params.feeUtxos.clear();
-            fee_amounts.clear();
-            selectedFeeTotal = 0;
-            if (!SelectFeeCoins(estimatedFee, params.feeUtxos, selectedFeeTotal, &fee_amounts, &exclude_dd_utxos)) {
-                error = strprintf("This wallet needs at least %s DGB to pay the network fee for this DigiDollar send. Send DGB to this wallet and try again.",
-                                  FormatMoney(estimatedFee));
-                LogPrintf("DigiDollar: Transfer failed - no DGB UTXOs available for projected fee\n");
-                return false;
-            }
-            CAmount refinedFee = 0;
-            if (!PreflightDDTransferCapacity(params, selectedDDTotal, totalAmount, preflight_error, &projected_vsize, &refinedFee)) {
-                error = preflight_error;
-                LogPrintf("DigiDollar: Transfer capacity preflight failed after fee selection - %s\n", error);
-                return false;
-            }
-            if (selectedFeeTotal >= refinedFee) {
-                estimatedFee = refinedFee;
-                break;
-            }
-            estimatedFee = refinedFee;
-        }
-        if (selectedFeeTotal < estimatedFee) {
-            error = strprintf("Insufficient DGB fee inputs after projected-size fee calculation (selected=%lld sats, required=%lld sats). Consolidate DGB UTXOs or add funds.",
-                              static_cast<long long>(selectedFeeTotal), static_cast<long long>(estimatedFee));
-            return false;
-        }
-        params.feeAmounts = fee_amounts;  // Pass actual fee UTXO amounts
 
         // Get spending key - handles both minted DD (in dd_owner_keys) and received DD (in wallet)
         // For minted DD: key is stored in dd_owner_keys map when we created the position
@@ -1863,6 +1826,17 @@ bool DigiDollarWallet::TransferDigiDollarMany(const std::vector<std::pair<CDigiD
             error = "Failed to build transaction: " + result.error;
             LogPrintf("DigiDollar: Transaction build failed - %s\n", result.error);
             return false;
+        }
+
+        // Check the actual debit, including any DGB too small to return as change.
+        if (max_fee) {
+            CAmount fee{0};
+            for (const CAmount amount : params.feeAmounts) fee += amount;
+            for (const auto& output : result.tx.vout) fee -= output.nValue;
+            if (fee > *max_fee) {
+                error = "The DGB network fee increased. Review the payment again.";
+                return false;
+            }
         }
 
         // Sign the transaction before broadcasting
@@ -7090,6 +7064,41 @@ bool DigiDollarWallet::PlanDigiDollarTransfer(const std::vector<std::pair<CDigiD
     if (!PreflightDDTransferCapacity(params, plan.selected_dd_total, plan.total_amount, error, &plan.projected_vsize, &plan.estimated_fee)) return false;
 
     return true;
+}
+
+bool DigiDollarWallet::PlanFundedDigiDollarTransfer(const std::vector<std::pair<CDigiDollarAddress, CAmount>>& recipients,
+                                                    DDTransferPlan& plan, std::string& error,
+                                                    const std::vector<COutPoint>* preset_dd_inputs,
+                                                    DigiDollar::TxBuilderTransferParams* funded_params) const
+{
+    auto locks = LockDDWallet();
+    if (!PlanDigiDollarTransfer(recipients, plan, error, preset_dd_inputs)) return false;
+
+    DigiDollar::TxBuilderTransferParams params;
+    params.recipients = plan.recipients;
+    params.ddUtxos = plan.dd_utxos;
+    params.ddAmounts = plan.dd_amounts;
+    params.feeRate = MIN_DD_TRANSFER_FEE_RATE;
+
+    // Adding fee inputs can itself increase the amount needed to fund the transfer.
+    CAmount required = plan.estimated_fee;
+    CAmount selected{0};
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (!SelectFeeCoins(required, params.feeUtxos, selected, &params.feeAmounts, &params.ddUtxos)) {
+            error = strprintf("This wallet needs at least %s DGB to pay the network fee for this DigiDollar send. Send DGB to this wallet and try again.",
+                              FormatMoney(required));
+            return false;
+        }
+        if (!PreflightDDTransferCapacity(params, plan.selected_dd_total, plan.total_amount, error,
+                                         &plan.projected_vsize, &required, &plan.estimated_fee)) return false;
+        if (selected >= required) {
+            if (funded_params) *funded_params = std::move(params);
+            return true;
+        }
+    }
+    error = strprintf("Insufficient DGB fee inputs after projected-size fee calculation (selected=%lld sats, required=%lld sats). Consolidate DGB UTXOs or add funds.",
+                      static_cast<long long>(selected), static_cast<long long>(required));
+    return false;
 }
 
 bool DigiDollarWallet::SelectFeeCoins(const CAmount& fee_amount, std::vector<COutPoint>& selected_utxos, CAmount& selected_total, std::vector<CAmount>* selected_amounts, const std::vector<COutPoint>* exclude_utxos) const {
