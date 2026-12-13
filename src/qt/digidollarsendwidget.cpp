@@ -52,6 +52,7 @@
 #include <QScrollArea>
 #include <QSpacerItem>
 #include <QSizePolicy>
+#include <QStyledItemDelegate>
 #include <QPalette>
 #include <QProgressDialog>
 #include <QAbstractButton>
@@ -177,6 +178,7 @@ void DigiDollarSendWidget::setupUI()
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
     auto* contents = new QWidget(scroll);
+    contents->setObjectName("ddSendContents");
     scroll->setWidget(contents);
     layout->addWidget(scroll);
     m_mainLayout = new QVBoxLayout(contents);
@@ -358,7 +360,6 @@ void DigiDollarSendWidget::setupAmountSection()
     QFont monospaceFont = GUIUtil::fixedPitchFont();
     m_amountEdit->setFont(monospaceFont);
 
-    // Add stretch to push the button to the right
     m_useAvailableBalanceButton = new QPushButton(tr("Use available balance"), this);
     m_useAvailableBalanceButton->setObjectName("useAvailableBalanceButton");
     m_useAvailableBalanceButton->setToolTip(tr("Use the full available DigiDollar balance (fees are paid in DGB)"));
@@ -368,9 +369,9 @@ void DigiDollarSendWidget::setupAmountSection()
     m_amountLayout->addWidget(m_amountEdit, 0, 1);
     m_rows->unit = new QComboBox(this);
     m_rows->unit->setObjectName("ddSendUnit");
+    m_rows->unit->setItemDelegate(new QStyledItemDelegate(m_rows->unit));
     m_rows->unit->addItems({QStringLiteral("$DD"), tr("DD cents")});
     m_amountLayout->addWidget(m_rows->unit, 0, 2);
-    m_amountLayout->addWidget(m_useAvailableBalanceButton, 0, 3);
 
     // The line that says what is wrong with the amount, under the box it is
     // about. Without it a refused amount showed only a red border and the user
@@ -384,6 +385,7 @@ void DigiDollarSendWidget::setupAmountSection()
     // USD equivalent display
     m_usdEquivalentLabel = new QLabel(tr("$USD Equivalent:"), this);
     m_usdEquivalentLabel->setObjectName("usdEquivalentLabel");
+    m_usdEquivalentLabel->setWordWrap(true);
     m_usdEquivalentLabel->setToolTip(tr("Equivalent value in US Dollars (DigiDollar is pegged to $1 USD)"));
     m_usdEquivalentValue = new QLabel("0.00 $USD", this);
     m_usdEquivalentValue->setObjectName("usdEquivalentValue");
@@ -403,7 +405,8 @@ void DigiDollarSendWidget::setupAmountSection()
     m_availableBalanceValue->setToolTip(tr("Your current spendable DigiDollar balance"));
 
     m_amountLayout->addWidget(m_availableBalanceLabel, 3, 0);
-    m_amountLayout->addWidget(m_availableBalanceValue, 3, 1, 1, 2);
+    m_amountLayout->addWidget(m_availableBalanceValue, 3, 1);
+    m_amountLayout->addWidget(m_useAvailableBalanceButton, 3, 2, 1, 2);
 
     // Set column widths to prevent layout distortion on initial display
     m_amountLayout->setColumnMinimumWidth(0, 110);  // Label column
@@ -422,7 +425,7 @@ void DigiDollarSendWidget::setupRecipientRows()
     m_addressLayout->addWidget(remove, 0, 2);
     auto* sender = PaymentLinks::CreateSenderMessage(this);
     connect(m_addressEdit, &QLineEdit::textChanged, sender, [sender] { PaymentLinks::ClearSenderMessage(sender); });
-    m_mainLayout->addWidget(sender);
+    m_amountLayout->addWidget(sender, 4, 0, 1, 4);
     m_rows->entries.append({m_addressFrame, m_addressEdit, m_amountEdit, m_invoiceNotice, sender, remove, nullptr});
     m_rows->extra = new QVBoxLayout;
     m_mainLayout->addLayout(m_rows->extra);
@@ -530,6 +533,7 @@ void DigiDollarSendWidget::addRecipient()
     layout->addWidget(unit, 2, 2);
     layout->setColumnStretch(2, 1);
     auto* remaining = new QPushButton(tr("Use available balance"), frame);
+    remaining->setObjectName("useAvailableBalanceButton");
     layout->addWidget(remaining, 2, 3, 1, 3);
     connect(remaining, &QPushButton::clicked, this, [this, frame] {
         for (int i = 1; i < m_rows->entries.size(); ++i) {
@@ -751,6 +755,7 @@ void DigiDollarSendWidget::setupFeeSection()
     m_feeLabel->setToolTip(tr("Network fee paid in DGB (not deducted from $DD amount)"));
     m_feeValue = new QLabel(tr("Estimated before confirmation"), this);
     m_feeValue->setObjectName("feeValue");
+    m_feeValue->setWordWrap(true);
     QFont monospaceFont = GUIUtil::fixedPitchFont();
     m_feeValue->setFont(monospaceFont);
     m_feeValue->setToolTip(tr("Estimated network fee paid in DGB from your DGB balance"));
@@ -1402,7 +1407,6 @@ void DigiDollarSendWidget::updateAmountValidation()
 {
     QString amountText = m_amountEdit->text();
     const QPalette palette = this->palette();
-    QString midColor = palette.color(QPalette::WindowText).name();
     const bool isDarkTheme = palette.color(QPalette::Window).lightness() < 128;
 
     QString successColor = isDarkTheme ? "#8fe3b1" : "#147a42";
@@ -1417,7 +1421,7 @@ void DigiDollarSendWidget::updateAmountValidation()
         m_amountValidationLabel->setText(tr("Enter an amount between %1 and %2")
                                              .arg(formatDDAmount(DD_SEND_MIN_DOLLARS))
                                              .arg(formatDDAmount(DD_SEND_MAX_DOLLARS)));
-        m_amountValidationLabel->setStyleSheet(QString("QLabel { color: %1; font-size: 11px; }").arg(midColor));
+        m_amountValidationLabel->setStyleSheet("QLabel { font-size: 11px; }");
         return;
     }
 

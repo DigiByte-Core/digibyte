@@ -625,6 +625,12 @@ SendCoinsEntry *SendCoinsDialog::addEntry()
     entry->setModel(model);
     entry->setPrivacy(m_privacy);
     ui->entries->addWidget(entry);
+    // Keep the message actions beside the input even when the amount row overflows.
+    auto* horizontal = ui->scrollArea->horizontalScrollBar();
+    entry->setCompactSenderMessage(horizontal->maximum() > 0);
+    connect(horizontal, &QScrollBar::rangeChanged, entry, [entry](int, int maximum) {
+        entry->setCompactSenderMessage(maximum > 0);
+    });
     connect(entry, &SendCoinsEntry::paymentLinkPasted, this, &SendCoinsDialog::paymentLinkPasted);
     connect(entry, &SendCoinsEntry::removeEntry, this, &SendCoinsDialog::removeEntry);
     connect(entry, &SendCoinsEntry::useAvailableBalance, this, &SendCoinsDialog::useAvailableBalance);

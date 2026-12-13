@@ -287,6 +287,11 @@ bool SendCoinsEntry::isClear()
            m_sender_message->findChild<QLineEdit*>("senderMessage")->text().isEmpty();
 }
 
+void SendCoinsEntry::setCompactSenderMessage(bool compact)
+{
+    ui->gridLayout->setAlignment(m_sender_message, compact ? Qt::AlignLeft : Qt::Alignment{});
+}
+
 void SendCoinsEntry::setPrivacy(bool privacy)
 {
     m_privacy = privacy;

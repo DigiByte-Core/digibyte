@@ -38,6 +38,7 @@ public:
     /** Return whether the entry is still empty and unedited */
     bool isClear();
     void setPrivacy(bool privacy);
+    void setCompactSenderMessage(bool compact);
 
     void setValue(const SendCoinsRecipient &value);
     void setAddress(const QString &address);

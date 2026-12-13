@@ -45,6 +45,7 @@
 #include <QComboBox>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QStyledItemDelegate>
 
 #include <set>
 
@@ -180,6 +181,7 @@ void DigiDollarReceiveWidget::setupGenerateSection()
     m_amountEdit->setObjectName("amountEdit");
     m_amountUnit = new QComboBox(this);
     m_amountUnit->setObjectName("ddReceiveUnit");
+    m_amountUnit->setItemDelegate(new QStyledItemDelegate(m_amountUnit));
     m_amountUnit->setAccessibleName(tr("Amount unit"));
     m_amountUnit->addItems({QStringLiteral("$DD"), tr("DD cents")});
     m_amountUnit->setCurrentIndex(QSettings().value(DISPLAY_CENTS, false).toBool() ? 1 : 0);
@@ -294,7 +296,8 @@ void DigiDollarReceiveWidget::setupQRSection()
     m_addressEdit->setMinimumHeight(28);
 
     // Copy button inline with address
-    m_qrButtonLayout = new QHBoxLayout();
+    m_qrButtonLayout = new QGridLayout();
+    m_qrButtonLayout->setAlignment(Qt::AlignHCenter);
     m_qrButtonLayout->setSpacing(8);
     m_qrButtonLayout->setContentsMargins(0, 0, 0, 0);
 
@@ -312,12 +315,10 @@ void DigiDollarReceiveWidget::setupQRSection()
     m_saveQRButton->setObjectName("saveQRButton");
     m_saveQRButton->setToolTip(tr("Save the QR code as an image file"));
 
-    m_qrButtonLayout->addStretch();
-    m_qrButtonLayout->addWidget(m_copyAddressButton);
-    m_qrButtonLayout->addWidget(m_copyLinkButton);
-    m_qrButtonLayout->addWidget(m_copyQRButton);
-    m_qrButtonLayout->addWidget(m_saveQRButton);
-    m_qrButtonLayout->addStretch();
+    m_qrButtonLayout->addWidget(m_copyAddressButton, 0, 0);
+    m_qrButtonLayout->addWidget(m_copyLinkButton, 0, 1);
+    m_qrButtonLayout->addWidget(m_copyQRButton, 1, 0);
+    m_qrButtonLayout->addWidget(m_saveQRButton, 1, 1);
 
     // Add to layout - compact vertical arrangement
     m_qrLayout->addWidget(m_qrTitle);

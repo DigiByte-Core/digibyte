@@ -140,7 +140,7 @@ private:
     QLabel* m_qrTitle;
     QRImageWidget* m_qrImage;
     QLineEdit* m_addressEdit;
-    QHBoxLayout* m_qrButtonLayout;
+    QGridLayout* m_qrButtonLayout;
     QPushButton* m_copyAddressButton;
     QPushButton* m_copyLinkButton;
     QPushButton* m_copyQRButton;

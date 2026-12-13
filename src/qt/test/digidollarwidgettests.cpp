@@ -6598,13 +6598,29 @@ void DigiDollarWidgetTests::digiDollarControlsStayReadableInBothThemes()
         check_headings();
         std::unique_ptr<const PlatformStyle> platform(PlatformStyle::instantiate("other"));
         DigiDollarSendWidget send(platform.get());
+        auto* add = send.findChild<QPushButton*>("ddAddRecipient");
+        auto* contents = send.findChild<QWidget*>("ddSendContents");
+        QVERIFY(add && contents);
+        add->click();
+        QCOMPARE(send.findChildren<QLineEdit*>("senderMessage").size(), 2);
         check(send, theme);
+        QCOMPARE(contents->palette().color(QPalette::Window), send.palette().color(QPalette::Window));
+        const auto* amount_help = send.findChild<QLabel*>("amountValidationLabel");
+        QVERIFY(amount_help);
+        QVERIFY(readable(amount_help->palette().color(QPalette::WindowText),
+                         amount_help->parentWidget()->palette().color(QPalette::Window)));
+        for (const auto* action : {add, send.findChild<QPushButton*>("copySenderMessage")}) {
+            QVERIFY(action);
+            const auto palette = action->palette();
+            const auto background = palette.color(QPalette::Button);
+            QVERIFY(background.green() > background.blue());
+            QVERIFY(readable(palette.color(QPalette::ButtonText), background));
+        }
         send.updateView();
         auto* send_amount = send.findChild<QLineEdit*>("amountEdit");
         send_amount->setText("0");
         send.setFixedSize(1194, 645);
         QCoreApplication::processEvents();
-        const auto* amount_help = send.findChild<QLabel*>("amountValidationLabel");
         const int input_bottom = send_amount->mapTo(&send, send_amount->rect().bottomLeft()).y();
         const int help_top = amount_help->mapTo(&send, amount_help->rect().topLeft()).y();
         QVERIFY2(help_top > input_bottom, qPrintable(QString("%1 amount message top %2 overlaps input bottom %3; page minimum height %4")
