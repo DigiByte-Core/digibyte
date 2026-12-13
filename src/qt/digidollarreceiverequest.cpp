@@ -12,7 +12,6 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -425,32 +424,7 @@ void DigiDollarReceiveRequestDialog::onSaveQRClicked()
 
     QString fileName = QFileDialog::getSaveFileName(this, tr("Save QR Code"),
                                                     defaultFileName, tr("PNG Image (*.png)"));
-    if (fileName.isEmpty()) {
-        return;
-    }
-
-    QString error;
-    if (!saveQRImageToFile(fileName, error)) {
-        QMessageBox::critical(this, tr("QR Code Save Failed"), error);
-    }
-}
-
-bool DigiDollarReceiveRequestDialog::saveQRImageToFile(const QString& fileName, QString& error) const
-{
-    error.clear();
-    QImage qrImage = m_qrWidget->exportImage();
-    if (!qrImage.save(fileName, "PNG")) {
-        error = tr("Failed to save QR code to:\n%1").arg(fileName);
-        return false;
-    }
-    return true;
-}
-
-QString DigiDollarReceiveRequestDialog::saveQRImageForTesting(const QString& fileName) const
-{
-    QString error;
-    saveQRImageToFile(fileName, error);
-    return error;
+    m_qrWidget->saveImageToFile(fileName);
 }
 
 QString DigiDollarReceiveRequestDialog::formatDDAmount(CAmount amount) const

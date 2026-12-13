@@ -25,6 +25,7 @@
 #include <qt/optionsmodel.h>
 #include <qt/platformstyle.h>
 #include <qt/paymentserver.h>
+#include <qt/qrimagewidget.h>
 #include <qt/sendcoinsentry.h>
 #include <qt/recentrequeststablemodel.h>
 #include <qt/walletmodel.h>
@@ -4967,15 +4968,28 @@ void DigiDollarWidgetTests::ddReceiveRequestDialogReportsQRSaveFailure()
     recipient.message = QStringLiteral("should report failed save");
     dialog.setInfo(recipient);
 
-    const QString missingDir = QDir::temp().filePath(QStringLiteral("digidollar-missing-qr-save-dir"));
-    QDir(missingDir).removeRecursively();
-    const QString fileName = missingDir + QStringLiteral("/request.png");
-    const QString error = dialog.saveQRImageForTesting(fileName);
-
-    QVERIFY2(!error.isEmpty(), "QR save failure should return an actionable error string");
-    QVERIFY2(error.contains(QStringLiteral("Failed to save QR code"), Qt::CaseInsensitive),
-             qPrintable(error));
-    QVERIFY2(error.contains(fileName), qPrintable(error));
+    auto* qr = dialog.findChild<QRImageWidget*>();
+    QVERIFY(qr);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString fileName = directory.filePath("missing/request.png");
+    QString title, error;
+    QTimer::singleShot(0, qr, [&] {
+        if (auto* warning = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            title = warning->windowTitle();
+            error = warning->text();
+            warning->accept();
+        }
+    });
+    QVERIFY(!qr->saveImageToFile(fileName));
+    QCOMPARE(title, QStringLiteral("QR Code Save Failed"));
+    QVERIFY(error.contains("Failed to save QR code"));
+    QVERIFY(error.contains(fileName));
+#ifdef USE_QRCODE
+    const QString saved = directory.filePath("request.png");
+    QVERIFY(qr->saveImageToFile(saved));
+    QCOMPARE(QImage(saved), qr->exportImage());
+#endif
 }
 
 // Regression test for shenger's Apr 20 RC30 UX report: on Windows dark

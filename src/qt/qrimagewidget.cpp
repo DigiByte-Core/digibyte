@@ -10,9 +10,11 @@
 #include <QDrag>
 #include <QFontDatabase>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QSaveFile>
 
 #if defined(HAVE_CONFIG_H)
 #include <config/digibyte-config.h> /* for USE_QRCODE */
@@ -125,10 +127,21 @@ void QRImageWidget::saveImage()
         /*: Expanded name of the PNG file format.
             See: https://en.wikipedia.org/wiki/Portable_Network_Graphics. */
         tr("PNG Image") + QLatin1String(" (*.png)"), nullptr);
-    if (!fn.isEmpty())
-    {
-        exportImage().save(fn);
-    }
+    saveImageToFile(fn);
+}
+
+bool QRImageWidget::saveImageToFile(const QString& fileName)
+{
+    if (fileName.isEmpty()) return false;
+    QSaveFile file(fileName);
+    if (file.open(QIODevice::WriteOnly) && exportImage().save(&file, "PNG") && file.commit()) return true;
+
+    QMessageBox warning(QMessageBox::Warning, tr("QR Code Save Failed"),
+                        tr("Failed to save QR code to:\n%1\n\nCheck the file name and write permissions.").arg(fileName),
+                        QMessageBox::Ok, this);
+    warning.setTextFormat(Qt::PlainText);
+    warning.exec();
+    return false;
 }
 
 void QRImageWidget::copyImage()

@@ -611,17 +611,10 @@ void DigiDollarReceiveWidget::onSaveQRClicked()
 
     QString fileName = QFileDialog::getSaveFileName(this, tr("Save QR Code"),
                                                     defaultFileName, tr("PNG Image (*.png)"));
-    if (fileName.isEmpty()) {
-        return;
-    }
-
-    QImage qrImage = m_qrImage->exportImage();
-    if (qrImage.save(fileName, "PNG")) {
+    if (m_qrImage->saveImageToFile(fileName)) {
         Q_EMIT message(tr("QR Code Saved"),
                       tr("QR code saved successfully to:\n%1").arg(fileName),
                       QMessageBox::Information);
-    } else {
-        Q_EMIT message(tr("Error"), tr("Failed to save QR code"), QMessageBox::Critical);
     }
 }
 
