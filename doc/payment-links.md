@@ -56,8 +56,10 @@ system. For an unpackaged build, use **File → Open URI** or paste the link.
    button or the keyboard shortcut in either recipient field. The wallet
    selects the matching asset. Plain addresses still work.
 3. Check all recipients before sending. The DGB form keeps other recipients
-   and asks before replacing a payment to the same address. It preserves a
-   saved address book name and shows a conflicting link label separately.
+   and asks before replacing a payment to the same address. If the only row
+   has an amount or label but no address, you can replace that draft or
+   cancel to keep it. The form preserves a saved address book name and
+   shows a conflicting link label separately.
    A suggested name for a new address can become an address book entry.
    A fixed DGB amount starts with fee subtraction off so the recipient gets
    the requested amount. You can change this before confirming.

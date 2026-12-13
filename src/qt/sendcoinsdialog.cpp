@@ -695,11 +695,17 @@ bool SendCoinsDialog::pasteEntry(const SendCoinsRecipient &rv)
             continue;
         }
         const auto existing = current->getValue();
-        if (existing.address.isEmpty() ||
-            !(DecodeDestination(existing.address.toStdString()) == DecodeDestination(rv.address.toStdString()))) continue;
-        if (QMessageBox::question(this, tr("Payment link"),
-                                  tr("Replace the existing payment to this address?"),
-                                  QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return false;
+        // A sole unfinished row would block sending if we appended another one.
+        const bool unfinished = existing.address.isEmpty();
+        if (unfinished) {
+            if (ui->entries->count() != 1) continue;
+        } else if (!(DecodeDestination(existing.address.toStdString()) == DecodeDestination(rv.address.toStdString()))) {
+            continue;
+        }
+        const QString question = unfinished ? tr("Replace the unfinished payment with this payment link?")
+                                            : tr("Replace the existing payment to this address?");
+        if (QMessageBox::question(this, tr("Payment link"), question, QMessageBox::Yes | QMessageBox::Cancel,
+                                  QMessageBox::Cancel) != QMessageBox::Yes) return false;
         entry = current;
         break;
     }

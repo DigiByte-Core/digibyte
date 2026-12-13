@@ -34,6 +34,7 @@
 #include <memory>
 
 #include <QAbstractButton>
+#include <QAbstractSpinBox>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -43,6 +44,7 @@
 #include <QTimer>
 #include <QSignalSpy>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 #include <QTextEdit>
 #include <QListView>
 #include <QDialogButtonBox>
@@ -494,6 +496,66 @@ void WalletTests::walletTests()
     }
 #endif
     TestGUI(m_node);
+}
+
+void WalletTests::paymentLinkRecipientRows()
+{
+    BasicTestingSetup test{ChainType::REGTEST};
+    const std::unique_ptr<const PlatformStyle> style{PlatformStyle::instantiate("other")};
+    SendCoinsDialog dialog(style.get());
+    auto* entries = dialog.findChild<QVBoxLayout*>("entries");
+    QVERIFY(entries);
+    QCOMPARE(entries->count(), 1);
+    auto* entry = qobject_cast<SendCoinsEntry*>(entries->itemAt(0)->widget());
+    QVERIFY(entry);
+    auto* spin = entry->findChild<QAbstractSpinBox*>();
+    QVERIFY(spin);
+    QVERIFY(!spin->hasFocus());
+    QVERIFY(spin->focusPolicy() != Qt::WheelFocus);
+    QWheelEvent wheel(QPointF(5, 5), QPointF(5, 5), {}, QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(spin, &wheel);
+    QVERIFY(!wheel.isAccepted());
+    QVERIFY(entry->isClear());
+
+    SendCoinsRecipient payment;
+    payment.address = QString::fromStdString(EncodeDestination(WitnessV0KeyHash{})).toUpper();
+    payment.amount = 100 * COIN;
+    payment.label = QStringLiteral("Receive-DGB");
+    payment.message = QStringLiteral("Hello World");
+    QVERIFY(dialog.handlePaymentRequest(payment));
+    QCOMPARE(entries->count(), 1);
+    QCOMPARE(entry->getValue().address, payment.address);
+    QCOMPARE(entry->getValue().amount, payment.amount);
+    QCOMPARE(entry->getValue().label, payment.label);
+    QCOMPARE(entry->getValue().message, payment.message);
+
+    // A real amount-only draft must survive cancellation, including its fee option.
+    entry->clear();
+    entry->setAmount(COIN / 1000);
+    entry->checkSubtractFeeFromAmount();
+    ConfirmMessage(nullptr, std::chrono::milliseconds{0});
+    QVERIFY(!dialog.handlePaymentRequest(payment));
+    QCOMPARE(entries->count(), 1);
+    QVERIFY(entry->getValue().address.isEmpty());
+    QCOMPARE(entry->getValue().amount, COIN / 1000);
+    QVERIFY(entry->getValue().fSubtractFeeFromAmount);
+    QTimer::singleShot(0, &dialog, [] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            box->button(QMessageBox::Yes)->click();
+        }
+    });
+    QVERIFY(dialog.handlePaymentRequest(payment));
+    QCOMPARE(entries->count(), 1);
+    QCOMPARE(entry->getValue().amount, payment.amount);
+    QVERIFY(!entry->getValue().fSubtractFeeFromAmount);
+
+    // A payment to a different address still adds another recipient.
+    SendCoinsRecipient other;
+    other.address = QString::fromStdString(EncodeDestination(PKHash{}));
+    other.amount = COIN;
+    QVERIFY(dialog.handlePaymentRequest(other));
+    QCOMPARE(entries->count(), 2);
+    QCOMPARE(entry->getValue().address, payment.address);
 }
 
 void WalletTests::sendValidationExplainsInvalidFields()
