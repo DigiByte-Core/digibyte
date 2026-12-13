@@ -26,6 +26,11 @@ Unpack the files into a directory, and then run digibyte-qt.exe.
 
 Drag DigiByte Core to your applications folder, and then run DigiByte Core.
 
+### Payment links
+
+See [DigiByte and DigiDollar payment links](payment-links.md) to request a
+payment, share a QR code or pay a request from the desktop wallet.
+
 ### Need Help?
 
 * See the documentation at the [DigiByte Wiki](https://dgbwiki.com/)
