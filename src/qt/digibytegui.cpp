@@ -866,6 +866,7 @@ void DigiByteGUI::setWalletController(WalletController* wallet_controller, bool 
     });
 
     auto activity = new LoadWalletsActivity(m_wallet_controller, this);
+    connect(activity, &WalletControllerActivity::finished, this, &DigiByteGUI::walletsLoaded);
     activity->load(show_loading_minimized);
 }
 
@@ -1615,10 +1616,17 @@ bool DigiByteGUI::eventFilter(QObject *object, QEvent *event)
 }
 
 #ifdef ENABLE_WALLET
+bool DigiByteGUI::checkPaymentWallet()
+{
+    if (walletFrame && walletFrame->currentWalletModel()) return true;
+    message(tr("Payment link"), tr("No wallet is open. Open a wallet and then reopen the payment link."),
+            CClientUIInterface::MSG_WARNING);
+    return false;
+}
+
 bool DigiByteGUI::handlePaymentRequest(const SendCoinsRecipient& recipient)
 {
-    // URI has to be valid
-    if (walletFrame && walletFrame->handlePaymentRequest(recipient))
+    if (checkPaymentWallet() && walletFrame->handlePaymentRequest(recipient))
     {
         showNormalIfMinimized();
         gotoSendCoinsPage();
@@ -1629,7 +1637,7 @@ bool DigiByteGUI::handlePaymentRequest(const SendCoinsRecipient& recipient)
 
 bool DigiByteGUI::handleDigiDollarInvoice(const QString& uri)
 {
-    if (!walletFrame) return false;
+    if (!checkPaymentWallet()) return false;
     showNormalIfMinimized();
     if (!confirmDigiDollarExperimentalWarning() || !walletFrame->handleDigiDollarInvoice(uri)) {
         return false;

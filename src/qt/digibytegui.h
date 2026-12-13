@@ -221,12 +221,16 @@ private:
     void openOptionsDialogWithTab(OptionsDialog::Tab tab);
 
 #ifdef ENABLE_WALLET
+    bool checkPaymentWallet();
     bool confirmDigiDollarExperimentalWarning();
     void restoreCurrentWalletTabAction();
 #endif
 
 Q_SIGNALS:
     void quitRequested();
+#ifdef ENABLE_WALLET
+    void walletsLoaded();
+#endif
     /** Signal raised when a URI was entered or dragged to the GUI */
     void receivedURI(const QString &uri);
     /** Signal raised when RPC console shown */

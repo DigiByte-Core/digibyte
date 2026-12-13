@@ -9,6 +9,12 @@
 #include <qt/paymentlink.h>
 #include <qt/walletmodel.h>
 
+#ifdef ENABLE_WALLET
+#include <key_io.h>
+#include <qt/paymentserver.h>
+#include <test/util/setup_common.h>
+#endif
+
 #include <QUrl>
 
 void URITests::uriTests()
@@ -139,4 +145,49 @@ void URITests::walletPaymentLinks()
         QVERIFY2(!PaymentLinks::ParseDigiByte(prefix + query, recipient), query);
         QCOMPARE(recipient.amount, 1000 * COIN);
     }
+}
+
+void URITests::queuedPaymentLinks()
+{
+#ifdef ENABLE_WALLET
+    BasicTestingSetup test{ChainType::REGTEST};
+    PaymentServer server(nullptr, /*startLocalServer=*/false);
+    const QString dgb = QStringLiteral("digibyte:") + QString::fromStdString(EncodeDestination(WitnessV0KeyHash{}));
+    CKey key;
+    key.MakeNewKey(true);
+    const WitnessV1Taproot destination{XOnlyPubKey{key.GetPubKey()}};
+    const QString dd = QStringLiteral("digidollar:") + QString::fromStdString(EncodeDigiDollarAddress(destination)) + "?amount=5.01";
+    QStringList delivered;
+    connect(&server, &PaymentServer::receivedPaymentRequest, &server, [&](const SendCoinsRecipient& recipient) {
+        delivered.append(recipient.label);
+        if (delivered.size() == 1) {
+            // A second event can arrive while a replacement dialog is open.
+            server.handleURIOrFile(dgb + "?label=first");
+            server.handleURIOrFile(dgb + "?label=last");
+        }
+    });
+    connect(&server, &PaymentServer::receivedDigiDollarInvoice, &server, [&](const QString& uri) {
+        delivered.append(uri);
+    });
+    server.handleURIOrFile(dgb + "?label=first");
+    server.handleURIOrFile(dd);
+    server.handleURIOrFile(dd);
+    QVERIFY(delivered.isEmpty());
+    server.uiReady();
+    server.uiReady();
+    QCOMPARE(delivered, (QStringList{"first", dd, "last"}));
+    server.handleURIOrFile(dd);
+    QCOMPARE(delivered, (QStringList{"first", dd, "last", dd}));
+
+    PaymentServer closing(nullptr, /*startLocalServer=*/false);
+    connect(&closing, &PaymentServer::receivedDigiDollarInvoice, &closing, [&](const QString&) {
+        QFAIL("Payment link delivered after shutdown");
+    });
+    closing.handleURIOrFile(dd);
+    closing.stop();
+    closing.uiReady();
+    closing.handleURIOrFile(dd);
+#else
+    QSKIP("Payment server requires wallet support");
+#endif
 }

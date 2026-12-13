@@ -19,10 +19,8 @@
 // when the application is created. Save any URIs
 // received at or during startup in a list.
 //
-// When startup is finished and the main window is
-// shown, a signal is sent to slot uiReady(), which
-// emits a receivedURI() signal for any payment
-// requests that happened during startup.
+// Once the startup wallets have loaded, uiReady()
+// delivers the pending requests in arrival order.
 //
 // After startup, receivedURI() happens as usual.
 //
@@ -40,6 +38,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 class OptionsModel;
 
@@ -76,6 +75,7 @@ public:
 
     // OptionsModel is used for getting proxy settings and display unit
     void setOptionsModel(OptionsModel *optionsModel);
+    void stop();
 
 Q_SIGNALS:
     // Fired when a valid payment request is received
@@ -102,7 +102,11 @@ protected:
     bool eventFilter(QObject *object, QEvent *event) override;
 
 private:
-    bool saveURIs{true}; // true during startup
+    void deliverPending();
+    void processRequest(const QString& uri);
+    enum class State { LOADING, READY, STOPPED };
+    State m_state{State::LOADING};
+    QStringList m_pending;
     QLocalServer* uriServer{nullptr};
     OptionsModel* optionsModel{nullptr};
 };
