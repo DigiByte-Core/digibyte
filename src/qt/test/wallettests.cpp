@@ -24,6 +24,7 @@
 #include <qt/transactiontablemodel.h>
 #include <qt/transactionview.h>
 #include <qt/walletmodel.h>
+#include <qt/walletmodeltransaction.h>
 #include <script/solver.h>
 #include <test/util/setup_common.h>
 #include <validation.h>
@@ -582,10 +583,23 @@ void WalletTests::paymentLinkRecipientRows()
     QVERIFY(!sender->parentWidget()->isHidden());
     QVERIFY(!note->isHidden());
 
-    // A real amount-only draft must survive cancellation, including its fee option.
     entry->clear();
     QVERIFY(sender->text().isEmpty());
     QVERIFY(!copy->isEnabled());
+
+    // Manual edits can change the recipient before getValue() has ever read it.
+    SendCoinsRecipient other;
+    other.address = QString::fromStdString(EncodeDestination(PKHash{}));
+    other.amount = COIN;
+    entry->setAddress(payment.address);
+    sender->setText("For the first recipient");
+    entry->setAddress(other.address);
+    QVERIFY(sender->text().isEmpty());
+    QVERIFY(!copy->isEnabled());
+    QCOMPARE(note->text(), QStringLiteral("Only in my wallet"));
+
+    // A real amount-only draft must survive cancellation, including its fee option.
+    entry->clear();
     entry->setAmount(COIN / 1000);
     entry->checkSubtractFeeFromAmount();
     ConfirmMessage(nullptr, std::chrono::milliseconds{0});
@@ -605,9 +619,6 @@ void WalletTests::paymentLinkRecipientRows()
     QVERIFY(!entry->getValue().fSubtractFeeFromAmount);
 
     // A payment to a different address still adds another recipient.
-    SendCoinsRecipient other;
-    other.address = QString::fromStdString(EncodeDestination(PKHash{}));
-    other.amount = COIN;
     QVERIFY(dialog.handlePaymentRequest(other));
     QCOMPARE(entries->count(), 2);
     QCOMPARE(entry->getValue().address, payment.address);
@@ -662,6 +673,12 @@ void WalletTests::sendValidationExplainsInvalidFields()
     check("not-an-address", COIN, "valid DigiByte address");
     check(valid_address, 0, "greater than zero");
     check(valid_address, 1, "too small");
+
+    // Upper- and lowercase Bech32 encode the same destination.
+    const auto bech32 = QString::fromStdString(EncodeDestination(WitnessV0KeyHash{}));
+    WalletModelTransaction duplicate({SendCoinsRecipient{bech32, {}, COIN, {}},
+                                      SendCoinsRecipient{bech32.toUpper(), {}, COIN, {}}});
+    QCOMPARE(gui.walletModel->prepareTransaction(duplicate, *dialog.getCoinControl()).status, WalletModel::DuplicateAddress);
 
     // A valid first recipient must not hide an empty second recipient.
     address->setText(valid_address);

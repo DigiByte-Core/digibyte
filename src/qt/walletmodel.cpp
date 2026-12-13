@@ -53,6 +53,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <set>
 
 #include <QDebug>
 #include <QMessageBox>
@@ -192,8 +193,7 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
         return OK;
     }
 
-    QSet<QString> setAddress; // Used to detect duplicates
-    int nAddresses = 0;
+    std::set<CTxDestination> destinations;
 
     // Pre-check input data for validity
     for (const SendCoinsRecipient &rcp : recipients)
@@ -201,7 +201,8 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
         if (rcp.fSubtractFeeFromAmount)
             fSubtractFeeFromAmount = true;
         {   // User-entered digibyte address / amount:
-            if(!validateAddress(rcp.address))
+            const CRecipient recipient{DecodeDestination(rcp.address.toStdString()), rcp.amount, rcp.fSubtractFeeFromAmount};
+            if (!IsValidDestination(recipient.dest))
             {
                 return InvalidAddress;
             }
@@ -209,16 +210,13 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
             {
                 return InvalidAmount;
             }
-            setAddress.insert(rcp.address);
-            ++nAddresses;
-
-            CRecipient recipient{DecodeDestination(rcp.address.toStdString()), rcp.amount, rcp.fSubtractFeeFromAmount};
+            destinations.insert(recipient.dest);
             vecSend.push_back(recipient);
 
             total += rcp.amount;
         }
     }
-    if(setAddress.size() != nAddresses)
+    if (destinations.size() != vecSend.size())
     {
         return DuplicateAddress;
     }

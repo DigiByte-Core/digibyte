@@ -135,7 +135,7 @@ void SendCoinsEntry::on_addressBookButton_clicked()
 
 void SendCoinsEntry::on_payTo_textChanged(const QString &address)
 {
-    if (m_sender_message && !recipient.address.isEmpty() && recipient.address != address) {
+    if (m_sender_message) {
         PaymentLinks::ClearSenderMessage(m_sender_message);
     }
     ui->messageTextLabel->clear();
