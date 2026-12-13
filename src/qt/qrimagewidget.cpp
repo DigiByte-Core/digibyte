@@ -16,6 +16,8 @@
 #include <QPainter>
 #include <QSaveFile>
 
+#include <algorithm>
+
 #if defined(HAVE_CONFIG_H)
 #include <config/digibyte-config.h> /* for USE_QRCODE */
 #endif
@@ -67,26 +69,32 @@ bool QRImageWidget::setQR(const QString& data, const QString& text, int max_uri_
     }
     QRcode_free(code);
 
-    const int qr_image_size = QR_IMAGE_SIZE + (text.isEmpty() ? 0 : 2 * QR_IMAGE_MARGIN);
+    // Standalone messages can contain several UTF-8 bytes per character.
+    // Scale whole modules, including the four-module quiet zone on every side.
+    if (text.isEmpty()) {
+        const int scale = std::max(4, (QR_IMAGE_SIZE + qrImage.width() - 1) / qrImage.width());
+        setPixmap(QPixmap::fromImage(qrImage.scaled(qrImage.size() * scale)));
+        return true;
+    }
+
+    const int qr_image_size = QR_IMAGE_SIZE + 2 * QR_IMAGE_MARGIN;
     QImage qrAddrImage(qr_image_size, qr_image_size, QImage::Format_RGB32);
     qrAddrImage.fill(0xffffff);
     {
         QPainter painter(&qrAddrImage);
         painter.drawImage(QR_IMAGE_MARGIN, 0, qrImage.scaled(QR_IMAGE_SIZE, QR_IMAGE_SIZE));
 
-        if (!text.isEmpty()) {
-            QRect paddedRect = qrAddrImage.rect();
-            paddedRect.setHeight(QR_IMAGE_SIZE + QR_IMAGE_TEXT_MARGIN);
+        QRect paddedRect = qrAddrImage.rect();
+        paddedRect.setHeight(QR_IMAGE_SIZE + QR_IMAGE_TEXT_MARGIN);
 
-            QFont font = GUIUtil::fixedPitchFont();
-            font.setStretch(QFont::SemiCondensed);
-            font.setLetterSpacing(QFont::AbsoluteSpacing, 1);
-            const qreal font_size = GUIUtil::calculateIdealFontSize(paddedRect.width() - 2 * QR_IMAGE_TEXT_MARGIN, text, font);
-            font.setPointSizeF(font_size);
+        QFont font = GUIUtil::fixedPitchFont();
+        font.setStretch(QFont::SemiCondensed);
+        font.setLetterSpacing(QFont::AbsoluteSpacing, 1);
+        const qreal font_size = GUIUtil::calculateIdealFontSize(paddedRect.width() - 2 * QR_IMAGE_TEXT_MARGIN, text, font);
+        font.setPointSizeF(font_size);
 
-            painter.setFont(font);
-            painter.drawText(paddedRect, Qt::AlignBottom | Qt::AlignCenter, text);
-        }
+        painter.setFont(font);
+        painter.drawText(paddedRect, Qt::AlignBottom | Qt::AlignCenter, text);
     }
 
     setPixmap(QPixmap::fromImage(qrAddrImage));

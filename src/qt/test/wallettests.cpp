@@ -15,6 +15,7 @@
 #include <qt/optionsmodel.h>
 #include <qt/overviewpage.h>
 #include <qt/platformstyle.h>
+#include <qt/qrimagewidget.h>
 #include <qt/qvalidatedlineedit.h>
 #include <qt/receivecoinsdialog.h>
 #include <qt/receiverequestdialog.h>
@@ -582,6 +583,30 @@ void WalletTests::paymentLinkRecipientRows()
     dialog.setPrivacy(false);
     QVERIFY(!sender->parentWidget()->isHidden());
     QVERIFY(!note->isHidden());
+
+#ifdef USE_QRCODE
+    // Three UTF-8 bytes per character exercise the densest sender QR.
+    sender->setText(QString(sender->maxLength(), QChar(0x20ac)));
+    auto* show_qr = entry->findChild<QPushButton*>("showSenderQR");
+    QVERIFY(show_qr && show_qr->isEnabled());
+    QImage image;
+    QTimer::singleShot(0, entry, [&] {
+        if (auto* message = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+            if (auto* qr = message->findChild<QRImageWidget*>()) image = qr->exportImage();
+            message->reject();
+        }
+    });
+    show_qr->click();
+    QVERIFY(!image.isNull());
+    QCOMPARE(image.width(), image.height());
+    int margin{0};
+    while (margin < image.width() && image.pixelColor(margin, margin) == Qt::white) ++margin;
+    QVERIFY(margin >= 16 && margin < image.width() / 2);
+    QCOMPARE(margin % 4, 0);
+    QCOMPARE(image.width() % (margin / 4), 0);
+    QCOMPARE(image.pixelColor(image.width() - margin - 1, margin), QColor(Qt::black));
+    QCOMPARE(image.pixelColor(image.width() - margin, margin), QColor(Qt::white));
+#endif
 
     entry->clear();
     QVERIFY(sender->text().isEmpty());
