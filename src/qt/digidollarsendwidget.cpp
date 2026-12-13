@@ -985,7 +985,7 @@ void DigiDollarSendWidget::onSendClicked()
         selected != (m_coinControl ? m_coinControl->ListSelected() : std::vector<COutPoint>{})) {
         return showError(tr("Payment changed"), tr("Review the payment again."));
     }
-    executeTransfer(recipients, total, note, preset);
+    executeTransfer(recipients, total, fee, note, preset);
 }
 
 void DigiDollarSendWidget::onClearClicked()
@@ -1170,6 +1170,7 @@ bool DigiDollarSendWidget::showConfirmationDialog(const WalletModel::DigiDollarR
         lines << tr("%1 to %2").arg(formatDDAmount(cents / 100.0).toHtmlEscaped(), address.toHtmlEscaped());
     }
     QString text = tr("Do you want to send this DigiDollar transaction?");
+    text += "<br />" + tr("From wallet: %1").arg(m_walletModel->getDisplayName().toHtmlEscaped());
     text += "<hr />" + lines.join("<br />");
     if (m_coinControl && m_coinControl->HasSelected()) {
         text += "<hr />" + tr("%1 input(s), %2 selected")
@@ -1183,7 +1184,7 @@ bool DigiDollarSendWidget::showConfirmationDialog(const WalletModel::DigiDollarR
     return dialog.exec() == QMessageBox::Yes;
 }
 
-void DigiDollarSendWidget::executeTransfer(const WalletModel::DigiDollarRecipients& recipients, CAmount total,
+void DigiDollarSendWidget::executeTransfer(const WalletModel::DigiDollarRecipients& recipients, CAmount total, CAmount max_fee,
                                          const QString& note, const std::vector<COutPoint>* preset_inputs)
 {
     QProgressDialog progress(tr("Sending DigiDollar..."), {}, 0, 0, this);
@@ -1193,7 +1194,7 @@ void DigiDollarSendWidget::executeTransfer(const WalletModel::DigiDollarRecipien
     progress.show();
     setRecipientControlsEnabled(false);
     m_sendButton->setEnabled(false);
-    const auto result = m_walletModel->sendDigiDollarPayment(recipients, note, preset_inputs);
+    const auto result = m_walletModel->sendDigiDollarPayment(recipients, note, preset_inputs, max_fee);
     progress.close();
     setRecipientControlsEnabled(true);
     if (result.status == WalletModel::OK) {
@@ -1283,7 +1284,10 @@ void DigiDollarSendWidget::showBackendError(int status, const QString& reasonFai
         errorTitle = tr("Transaction Failed");
 
         // Parse specific error types
-        if (reasonFailed.contains("locked", Qt::CaseInsensitive)) {
+        if (reasonFailed.contains("fee increased", Qt::CaseInsensitive)) {
+            errorTitle = tr("Payment changed");
+            errorMessage = tr("The DGB network fee increased. Review the payment again.");
+        } else if (reasonFailed.contains("locked", Qt::CaseInsensitive)) {
             errorMessage = tr(
                 "Your wallet is locked.\n\n"
                 "Please unlock your wallet to send DigiDollar.\n\n"

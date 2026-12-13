@@ -150,7 +150,7 @@ private:
     bool checkWalletState();
     bool showConfirmationDialog(const WalletModel::DigiDollarRecipients& recipients, CAmount total, CAmount fee);
     QString buildSuccessMessage(const QString& txid, double amount) const;
-    void executeTransfer(const WalletModel::DigiDollarRecipients& recipients, CAmount total, const QString& note,
+    void executeTransfer(const WalletModel::DigiDollarRecipients& recipients, CAmount total, CAmount max_fee, const QString& note,
                          const std::vector<COutPoint>* preset_inputs);
     void showSuccess(const QString& txid, double amount);
     void showBackendError(int status, const QString& reasonFailed);

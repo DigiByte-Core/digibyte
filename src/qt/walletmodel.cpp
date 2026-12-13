@@ -701,7 +701,7 @@ QString WalletModel::planDigiDollarPayment(const DigiDollarRecipients& recipient
         if (check.status != OK) return check.reasonFailed;
         DDTransferPlan plan;
         std::string error;
-        if (!dd_wallet->PlanDigiDollarTransfer(outputs, plan, error, preset_dd_inputs)) {
+        if (!dd_wallet->PlanFundedDigiDollarTransfer(outputs, plan, error, preset_dd_inputs)) {
             return error.empty() ? tr("Could not prepare DigiDollar payment.") : QString::fromStdString(error);
         }
         estimated_fee = plan.estimated_fee;
@@ -718,7 +718,8 @@ WalletModel::DigiDollarSendResult WalletModel::sendDigiDollar(const QString& add
 }
 
 WalletModel::DigiDollarSendResult WalletModel::sendDigiDollarPayment(const DigiDollarRecipients& recipients, const QString& comment,
-                                                                    const std::vector<COutPoint>* preset_dd_inputs)
+                                                                    const std::vector<COutPoint>* preset_dd_inputs,
+                                                                    std::optional<CAmount> max_fee)
 {
     if (m_wallet->privateKeysDisabled()) {
         return DigiDollarSendResult(TransactionCreationFailed, "", "Private keys are disabled for this wallet");
@@ -748,7 +749,7 @@ WalletModel::DigiDollarSendResult WalletModel::sendDigiDollarPayment(const DigiD
         // A single atomic transfer, including the ordinary one-recipient case.
         std::string txid;
         std::string error;
-        if (!ddWallet->TransferDigiDollarMany(outputs, txid, error, nullptr, preset_dd_inputs, comment.toStdString())) {
+        if (!ddWallet->TransferDigiDollarMany(outputs, txid, error, nullptr, preset_dd_inputs, comment.toStdString(), max_fee)) {
             return DigiDollarSendResult(TransactionCreationFailed, "", QString::fromStdString(error));
         }
 

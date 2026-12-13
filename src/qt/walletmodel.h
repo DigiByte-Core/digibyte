@@ -16,6 +16,7 @@
 #include <interfaces/wallet.h>
 #include <support/allocators/secure.h>
 
+#include <optional>
 #include <vector>
 
 #include <QList>
@@ -196,7 +197,8 @@ public:
     QString planDigiDollarPayment(const DigiDollarRecipients& recipients, CAmount& estimated_fee,
                                  const std::vector<COutPoint>* preset_dd_inputs = nullptr) const;
     DigiDollarSendResult sendDigiDollarPayment(const DigiDollarRecipients& recipients, const QString& comment,
-                                              const std::vector<COutPoint>* preset_dd_inputs = nullptr);
+                                              const std::vector<COutPoint>* preset_dd_inputs = nullptr,
+                                              std::optional<CAmount> max_fee = std::nullopt);
 
     //! Check the actual DigiDollar input selection without creating or sending a transaction.
     QString getDigiDollarTransferError(const QString& address, CAmount amount,
