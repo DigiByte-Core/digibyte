@@ -475,6 +475,20 @@ void DigiByteApplication::requestInitialize()
 
 void DigiByteApplication::requestShutdown()
 {
+    if (shutdownWindow) return;
+#ifdef ENABLE_WALLET
+    // Loading a second wallet may still be waiting for the GUI thread to
+    // parent its model. Joining the wallet worker here would block both
+    // threads. Keep processing GUI events until the startup activity ends.
+    if (m_wallet_controller) {
+        if (auto* loading = m_wallet_controller->findChild<LoadWalletsActivity*>()) {
+            pollShutdownTimer->stop();
+            connect(loading, &QObject::destroyed, this, &DigiByteApplication::requestShutdown,
+                    static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection));
+            return;
+        }
+    }
+#endif
     for (const auto w : QGuiApplication::topLevelWindows()) {
         w->hide();
     }
