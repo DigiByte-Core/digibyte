@@ -40,7 +40,7 @@ jobs:
     # No need to run on the read-only mirror, unless it is a PR.
     if: github.repository != 'digibyte-core/gui' || github.event_name == 'pull_request'
 
-    timeout-minutes: 120
+    timeout-minutes: 180
 
     steps:
       - name: Checkout
@@ -52,7 +52,7 @@ jobs:
 
       - name: Cache Homebrew
         id: brew-cache
-        uses: actions/cache@v3
+        uses: actions/cache/restore@v3
         with:
           path: |
             ~/Library/Caches/Homebrew
@@ -160,7 +160,7 @@ jobs:
 
       - name: Save Homebrew cache
         uses: actions/cache/save@v3
-        if: steps.brew-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && steps.brew-cache.outputs.cache-hit != 'true'
         with:
           path: |
             ~/Library/Caches/Homebrew
