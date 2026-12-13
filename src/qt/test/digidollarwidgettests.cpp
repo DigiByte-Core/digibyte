@@ -4283,12 +4283,16 @@ void DigiDollarWidgetTests::ddReceivePanelFollowsSelectedRow()
     // on selection, matches the real-world symptom.
     addressEdit->setText(QStringLiteral("last-generated-address"));
 
-    table->selectRow(0);
+    table->setCurrentCell(0, 0, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     QCoreApplication::processEvents();
     QCOMPARE(addressEdit->text(), addrA);
 
-    table->selectRow(1);
+    table->selectionModel()->select(table->model()->index(1, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+    QCOMPARE(table->selectionModel()->selectedRows().size(), 2);
+    QVERIFY(addressEdit->text().isEmpty());
+    table->setCurrentCell(1, 0, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     QCoreApplication::processEvents();
+    QCOMPARE(table->selectionModel()->selectedRows().size(), 1);
     QCOMPARE(addressEdit->text(), addrB);
 }
 

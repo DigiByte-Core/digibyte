@@ -252,7 +252,8 @@ void ReceiveCoinsDialog::selectRequest(const QString& address, int64_t id)
     const auto* header = ui->recentRequestsView->horizontalHeader();
     requests->sort(header->sortIndicatorSection(), header->sortIndicatorOrder());
     const int row = requests->findRequest(address, id);
-    if (row >= 0) ui->recentRequestsView->selectRow(row);
+    if (row >= 0) ui->recentRequestsView->selectionModel()->setCurrentIndex(
+        requests->index(row, 0), QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     updatePreview();
 }
 
@@ -344,7 +345,7 @@ void ReceiveCoinsDialog::showMenu(const QPoint &point)
 {
     const auto target = ui->recentRequestsView->indexAt(point);
     if (!target.isValid()) return;
-    ui->recentRequestsView->selectRow(target.row());
+    ui->recentRequestsView->selectionModel()->setCurrentIndex(target, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     const QModelIndex sel = selectedRow();
     if (!sel.isValid()) {
         return;

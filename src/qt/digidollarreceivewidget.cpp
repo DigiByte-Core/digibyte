@@ -796,7 +796,7 @@ void DigiDollarReceiveWidget::selectRequest(const QString& address, int64_t id)
 {
     for (int i = 0; i < m_requestsTable->rowCount(); ++i) {
         if (addressFromRow(i) == address && m_requestsTable->item(i, 3)->data(Qt::UserRole + 1).toLongLong() == id) {
-            m_requestsTable->selectRow(i);
+            m_requestsTable->setCurrentCell(i, 0, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
             return;
         }
     }
@@ -907,7 +907,7 @@ void DigiDollarReceiveWidget::showContextMenu(const QPoint &point)
 {
     const int row = m_requestsTable->rowAt(point.y());
     if (row < 0) return;
-    m_requestsTable->selectRow(row);
+    m_requestsTable->setCurrentCell(row, 0, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     RecentRequestEntry entry;
     if (!getSelectedRequest(entry)) {
         return;
