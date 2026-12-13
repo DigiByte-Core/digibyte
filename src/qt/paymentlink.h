@@ -19,6 +19,10 @@
 
 namespace PaymentLinks {
 
+/** This draft is shared only on explicit user action. Keep it out of wallet and transaction data. */
+QWidget* CreateSenderMessage(QWidget* parent);
+void ClearSenderMessage(QWidget* row);
+
 inline bool IsDigiDollar(const QString& text)
 {
     return text.startsWith(QLatin1String("digidollar:"), Qt::CaseInsensitive);

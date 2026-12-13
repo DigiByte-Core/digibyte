@@ -50,22 +50,49 @@ system. For an unpackaged build, use **File → Open URI** or paste the link.
 
 ## Wallet workflow
 
-1. In Receive, create a request. Use **Copy Payment Link** or **Save QR Code**
-   on the request. Both use the same URI.
-2. Select the intended wallet and network. Paste a link with the clipboard
-   button or the keyboard shortcut in either recipient field. The wallet
-   selects the matching asset. Plain addresses still work.
-3. Check all recipients before sending. The DGB form keeps other recipients
-   and asks before replacing a payment to the same address. If the only row
-   has an amount or label but no address, you can replace that draft or
-   cancel to keep it. The form preserves a saved address book name and
-   shows a conflicting link label separately.
-   A suggested name for a new address can become an address book entry.
-   A fixed DGB amount starts with fee subtraction off so the recipient gets
-   the requested amount. You can change this before confirming.
-4. DD displays the link text separately from the local transaction note.
-   Cancelling replacement keeps the current draft. The privacy setting hides
-   the DD invoice text.
+### Receiving
+
+Create a request with an optional label, amount and message. The history shows
+the date, label, message, amount and address. Select a saved request to copy
+its address or payment link. In builds with QR support, the payment QR code
+encodes the same link. Copying an address alone omits all request fields.
+
+After creation, the input fields clear. The preview continues to show the
+saved request. Use **Edit** to change its label, amount or message. This
+preserves the date and address. Share a fresh link after editing. Copies
+already sent still contain the original values. To remove several requests
+from the local history, select their rows together and use **Remove**.
+Removing a request leaves its address and any received payments intact.
+
+DGB uses the wallet's selected address type and display unit. DD uses its
+network's Taproot address format. You can enter DD as dollars or whole DD
+cents. For example, 501 cents becomes `amount=5.01` in the link. A unit change
+preserves the value and the wallet remembers the display preference.
+
+### Sending
+
+Select the intended wallet and network. Paste a link with the clipboard
+button or keyboard shortcut in a recipient field. The wallet selects the
+matching asset. Plain addresses still work. Add recipients manually or
+paste another link. Confirm before replacing a draft for the same address.
+Cancelling keeps the draft intact.
+
+Check each recipient, the total and the fee. Each address may occur only
+once per payment. Multiple DD recipients are paid in one transfer. The fee
+is paid separately in DGB. A fixed DGB amount starts with fee subtraction off
+so the recipient gets the requested amount. You can change this before
+confirming. The DGB form preserves a saved address book name and shows a
+conflicting link label separately. A suggested name for a new address can
+become an address book entry.
+
+| Text | Where it goes |
+| --- | --- |
+| Request message | Included in the payment link and its QR code. Shown to the payer. |
+| Sender message | One draft per recipient. Copy the text or show its separate QR code before sending. Share it yourself. The wallet discards the draft when the form clears. |
+| Private note | One local note for the whole transaction, saved by the sending wallet. Excluded from links, QR codes and exported PSBTs. |
+
+No text is automatically delivered to another wallet with a transfer.
+Clipboard contents and saved images can remain available after the form clears.
 
 A link does not authenticate a merchant or prove payment. Confirm the address
 independently. Labels and messages are visible to anyone who can read the link,

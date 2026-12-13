@@ -17,6 +17,7 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QStandardPaths>
+#include <QSettings>
 #include <base58.h>
 #include <digidollar/paymentlink.h>
 #include <QFont>
@@ -454,14 +455,22 @@ QString DigiDollarReceiveRequestDialog::saveQRImageForTesting(const QString& fil
 
 QString DigiDollarReceiveRequestDialog::formatDDAmount(CAmount amount) const
 {
+    if (QSettings().value("DigiDollar/DisplayCents", false).toBool()) {
+        return tr("%1 DD cents").arg(amount);
+    }
     return QString::fromStdString(DigiDollar::FormatDDAmountDollars(amount)) + " $DD";
 }
 
 QString DigiDollarReceiveRequestDialog::formatDDURI(const SendCoinsRecipient &info) const
 {
+    return paymentLink(info, m_model != nullptr);
+}
+
+QString DigiDollarReceiveRequestDialog::paymentLink(const SendCoinsRecipient& info, bool check_network)
+{
     DigiDollar::PaymentLink link;
     link.address = info.address.toStdString();
-    if (m_model && !CDigiDollarAddress::IsValidDigiDollarAddressForCurrentNetwork(link.address)) return {};
+    if (check_network && !CDigiDollarAddress::IsValidDigiDollarAddressForCurrentNetwork(link.address)) return {};
     if (info.amount != 0) link.amount_cents = info.amount;
     link.label = info.label.toStdString();
     link.message = info.message.toStdString();

@@ -103,6 +103,7 @@ WalletView::WalletView(WalletModel* wallet_model, const PlatformStyle* _platform
     connect(digiDollarPage, &DigiDollarTab::message, this, &WalletView::message);
 
     connect(this, &WalletView::setPrivacy, overviewPage, &OverviewPage::setPrivacy);
+    connect(this, &WalletView::setPrivacy, sendCoinsPage, &SendCoinsDialog::setPrivacy);
     connect(this, &WalletView::setPrivacy, digiDollarPage, &DigiDollarTab::setPrivacy);
     connect(this, &WalletView::setPrivacy, this, &WalletView::disableTransactionView);
 

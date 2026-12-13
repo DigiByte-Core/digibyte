@@ -5,6 +5,7 @@
 #include <qt/digidollarreceivewidget.h>
 
 #include <base58.h>
+#include <chainparams.h>
 #include <interfaces/wallet.h>
 #include <key_io.h>
 #include <qt/walletmodel.h>
@@ -15,7 +16,7 @@
 #include <qt/recentrequeststablemodel.h>
 #include <qt/digidollarreceiverequest.h>
 #include <consensus/amount.h>
-#include <logging.h>
+#include <digidollar/paymentlink.h>
 #include <streams.h>
 #include <util/strencodings.h>
 #include <util/string.h>
@@ -28,40 +29,51 @@
 #include <QHBoxLayout>
 #include <QGridLayout>
 #include <QFrame>
-#include <QToolButton>
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QHeaderView>
-#include <QClipboard>
-#include <QApplication>
 #include <QMessageBox>
 #include <QFileDialog>
 #include <QDateTime>
 #include <QLocale>
-#include <QPalette>
-#include <digidollar/paymentlink.h>
 #include <QStandardPaths>
 #include <QMenu>
 #include <QAction>
 #include <QCursor>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QDoubleSpinBox>
+#include <QComboBox>
+#include <QSettings>
+#include <QSignalBlocker>
+
+#include <set>
+
+Q_DECLARE_METATYPE(RecentRequestEntry)
 
 namespace {
-bool ParseDigiDollarRequestAmount(const QString& text, CAmount& amount)
+constexpr auto DISPLAY_CENTS = "DigiDollar/DisplayCents";
+constexpr int REQUEST_ROLE = Qt::UserRole + 2;
+
+bool ParseDigiDollarRequestAmount(const QString& text, bool cents, CAmount& amount)
 {
     amount = 0;
     if (text.isEmpty()) return true;
-    const auto cents = DigiDollar::ParsePaymentAmount(text.toStdString());
-    if (!cents) return false;
-    amount = *cents;
+    if (!cents) {
+        const auto parsed = DigiDollar::ParsePaymentAmount(text.toStdString());
+        if (!parsed) return false;
+        amount = *parsed;
+        return true;
+    }
+    const auto parsed = DigiDollar::ParseDDAmount(text.toStdString(), DigiDollar::DDAmountUnit::CENTS,
+                                                  DigiDollar::MAX_DD_RPC_AMOUNT_CENTS);
+    if (!parsed.ok() || !DigiDollar::IsPaymentAmount(parsed.cents)) return false;
+    amount = parsed.cents;
     return true;
 }
 
-QString FormatDigiDollarRequestAmount(CAmount amount)
+QString FormatRequestAmount(CAmount amount, bool cents)
 {
-    return QString::fromStdString(DigiDollar::FormatDDAmountDollars(amount));
+    return cents ? QString::number(amount) : QString::fromStdString(DigiDollar::FormatDDAmountDollars(amount));
 }
 
 bool IsCurrentNetworkDigiDollarAddress(const QString& address)
@@ -80,6 +92,7 @@ DigiDollarReceiveWidget::DigiDollarReceiveWidget(QWidget *parent) :
     m_labelEdit(nullptr),
     m_amountLabel(nullptr),
     m_amountEdit(nullptr),
+    m_amountUnit(nullptr),
     m_messageLabel(nullptr),
     m_messageEdit(nullptr),
     m_generateButton(nullptr),
@@ -89,10 +102,10 @@ DigiDollarReceiveWidget::DigiDollarReceiveWidget(QWidget *parent) :
     m_emptyStateLabel(nullptr),
     m_qrTitle(nullptr),
     m_qrImage(nullptr),
-    m_addressLabel(nullptr),
     m_addressEdit(nullptr),
     m_qrButtonLayout(nullptr),
     m_copyAddressButton(nullptr),
+    m_copyLinkButton(nullptr),
     m_copyQRButton(nullptr),
     m_saveQRButton(nullptr),
     m_requestsFrame(nullptr),
@@ -165,8 +178,13 @@ void DigiDollarReceiveWidget::setupGenerateSection()
 
     m_amountEdit = new QLineEdit(this);
     m_amountEdit->setObjectName("amountEdit");
-    m_amountEdit->setPlaceholderText(tr("0.00"));
-    m_amountEdit->setToolTip(tr("An optional amount to request (in $DD)"));
+    m_amountUnit = new QComboBox(this);
+    m_amountUnit->setObjectName("ddReceiveUnit");
+    m_amountUnit->setAccessibleName(tr("Amount unit"));
+    m_amountUnit->addItems({QStringLiteral("$DD"), tr("DD cents")});
+    m_amountUnit->setCurrentIndex(QSettings().value(DISPLAY_CENTS, false).toBool() ? 1 : 0);
+    m_amountEdit->setPlaceholderText(displayCents() ? QStringLiteral("0") : QStringLiteral("0.00"));
+    m_amountEdit->setToolTip(tr("Optional amount in the selected unit"));
     m_amountLabel->setBuddy(m_amountEdit);
 
     // Message field (optional)
@@ -218,7 +236,14 @@ void DigiDollarReceiveWidget::setupGenerateSection()
     m_generateLayout->addWidget(m_labelEdit, 0, 1, 1, 2);
 
     m_generateLayout->addWidget(m_amountLabel, 1, 0);
-    m_generateLayout->addWidget(m_amountEdit, 1, 1, 1, 2);
+    auto* amountLayout = new QHBoxLayout();
+    amountLayout->addWidget(m_amountEdit, 1);
+    amountLayout->addWidget(m_amountUnit);
+    auto* network = new QLabel(tr("Taproot (%1)").arg(QString::fromStdString(Params().GetChainTypeString())), this);
+    network->setObjectName("ddAddressType");
+    amountLayout->addWidget(network);
+    m_generateLayout->addLayout(amountLayout, 1, 1, 1, 2);
+    m_generateLayout->setColumnStretch(1, 1);
 
     m_generateLayout->addWidget(m_messageLabel, 2, 0);
     m_generateLayout->addWidget(m_messageEdit, 2, 1, 1, 2);
@@ -255,17 +280,10 @@ void DigiDollarReceiveWidget::setupQRSection()
     m_qrTitle->setFont(titleFont);
     m_qrTitle->setAlignment(Qt::AlignCenter);
 
-    // QR code image (hidden to save space - kept for future use)
+    // The full-size QR is displayed in the details dialog.
     m_qrImage = new QRImageWidget(this);
     m_qrImage->setObjectName("qrImage");
-    m_qrImage->setMinimumSize(200, 200);
-    m_qrImage->setMaximumSize(200, 200);
-    m_qrImage->setVisible(false);
-
-    // Address label (hidden - title is sufficient)
-    m_addressLabel = new QLabel(tr("Address:"), this);
-    m_addressLabel->setObjectName("addressLabel");
-    m_addressLabel->setVisible(false);
+    m_qrImage->hide();
 
     // Address edit - compact
     m_addressEdit = new QLineEdit(this);
@@ -283,20 +301,20 @@ void DigiDollarReceiveWidget::setupQRSection()
     m_copyAddressButton = new QPushButton(tr("Copy Address"), this);
     m_copyAddressButton->setObjectName("copyAddressButton");
     m_copyAddressButton->setToolTip(tr("Copy the DigiDollar address to the clipboard"));
-    m_copyAddressButton->setFixedWidth(120);
+    m_copyLinkButton = new QPushButton(tr("Copy Payment Link"), this);
+    m_copyLinkButton->setObjectName("copyLinkButton");
 
     m_copyQRButton = new QPushButton(tr("Copy &QR Code"), this);
     m_copyQRButton->setObjectName("copyQRButton");
     m_copyQRButton->setToolTip(tr("Copy the QR code image to the clipboard"));
-    m_copyQRButton->setVisible(false);
 
     m_saveQRButton = new QPushButton(tr("&Save QR Code"), this);
     m_saveQRButton->setObjectName("saveQRButton");
     m_saveQRButton->setToolTip(tr("Save the QR code as an image file"));
-    m_saveQRButton->setVisible(false);
 
     m_qrButtonLayout->addStretch();
     m_qrButtonLayout->addWidget(m_copyAddressButton);
+    m_qrButtonLayout->addWidget(m_copyLinkButton);
     m_qrButtonLayout->addWidget(m_copyQRButton);
     m_qrButtonLayout->addWidget(m_saveQRButton);
     m_qrButtonLayout->addStretch();
@@ -342,25 +360,27 @@ void DigiDollarReceiveWidget::setupRecentRequestsSection()
     // Table with improved column configuration
     m_requestsTable = new QTableWidget(this);
     m_requestsTable->setObjectName("requestsTable");
-    m_requestsTable->setColumnCount(4);
-    m_requestsTable->setHorizontalHeaderLabels({tr("Date"), tr("Label"), tr("Amount"), tr("Address")});
+    m_requestsTable->setColumnCount(5);
+    m_requestsTable->setHorizontalHeaderLabels({tr("Date"), tr("Label"), tr("Amount"), tr("Address"), tr("Message")});
+    m_requestsTable->horizontalHeader()->moveSection(4, 2);
     m_requestsTable->verticalHeader()->setVisible(false);
     m_requestsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_requestsTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_requestsTable->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_requestsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_requestsTable->setAlternatingRowColors(true);
     m_requestsTable->setShowGrid(false);
     // Removed setMinimumHeight - allow table to shrink with window
     m_requestsTable->setContextMenuPolicy(Qt::CustomContextMenu);
     m_requestsTable->setSortingEnabled(true);
+    m_requestsTable->sortItems(0, Qt::DescendingOrder);
 
     // Let the date column fit the computer's regional format.
     m_requestsTable->setColumnWidth(1, 120);  // Label
-    m_requestsTable->setColumnWidth(2, 80);   // Amount
+    m_requestsTable->setColumnWidth(4, 170);  // Message
     m_requestsTable->horizontalHeader()->setStretchLastSection(true);  // Address fills remaining
     m_requestsTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     m_requestsTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Interactive);
-    m_requestsTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Fixed);
+    m_requestsTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     m_requestsTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
 
     // No requests label (shown when table is empty)
@@ -413,14 +433,11 @@ void DigiDollarReceiveWidget::connectSignals()
             this, &DigiDollarReceiveWidget::onGenerateAddressClicked);
     connect(m_clearButton, &QPushButton::clicked,
             this, &DigiDollarReceiveWidget::onClearClicked);
-    connect(m_labelEdit, &QLineEdit::textChanged,
-            this, &DigiDollarReceiveWidget::onLabelChanged);
-    connect(m_amountEdit, &QLineEdit::textChanged,
-            this, &DigiDollarReceiveWidget::onAmountChanged);
-    connect(m_messageEdit, &QLineEdit::textChanged,
-            this, &DigiDollarReceiveWidget::onMessageChanged);
+    connect(m_amountUnit, qOverload<int>(&QComboBox::currentIndexChanged),
+            this, &DigiDollarReceiveWidget::changeAmountUnit);
 
     // QR section
+    connect(m_copyLinkButton, &QPushButton::clicked, this, &DigiDollarReceiveWidget::copyURI);
     connect(m_copyAddressButton, &QPushButton::clicked,
             this, &DigiDollarReceiveWidget::onCopyAddressClicked);
     connect(m_copyQRButton, &QPushButton::clicked,
@@ -455,12 +472,39 @@ void DigiDollarReceiveWidget::connectSignals()
 
 void DigiDollarReceiveWidget::setWalletModel(WalletModel* model)
 {
-    m_walletModel = model;
-
-    if (m_walletModel) {
-        updateRecentRequests();
-        // applyTheme(); // REMOVED: Now handled by CSS files
+    if (model != m_walletModel) {
+        clearFields();
+        m_requestsTable->clearSelection();
     }
+    m_walletModel = model;
+    updateRecentRequests();
+}
+
+void DigiDollarReceiveWidget::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    m_amountUnit->setCurrentIndex(QSettings().value(DISPLAY_CENTS, false).toBool() ? 1 : 0);
+}
+
+bool DigiDollarReceiveWidget::displayCents() const
+{
+    return m_amountUnit->currentIndex() == 1;
+}
+
+void DigiDollarReceiveWidget::changeAmountUnit(int index)
+{
+    const bool cents = index == 1;
+    CAmount amount{0};
+    if (!ParseDigiDollarRequestAmount(m_amountEdit->text(), !cents, amount)) {
+        const QSignalBlocker blocker(m_amountUnit);
+        m_amountUnit->setCurrentIndex(cents ? 0 : 1);
+        Q_EMIT message(tr("Invalid Amount"), tr("Correct or clear the amount before changing units."), QMessageBox::Warning);
+        return;
+    }
+    QSettings().setValue(DISPLAY_CENTS, cents);
+    m_amountEdit->setPlaceholderText(cents ? QStringLiteral("0") : QStringLiteral("0.00"));
+    if (amount) m_amountEdit->setText(FormatRequestAmount(amount, cents));
+    updateRecentRequests();
 }
 
 void DigiDollarReceiveWidget::setClientModel(ClientModel* model)
@@ -479,8 +523,6 @@ void DigiDollarReceiveWidget::updateView()
 
 void DigiDollarReceiveWidget::updateRecentRequests()
 {
-    // TODO: Implement recent requests from wallet model
-    // For now, keep the table empty
     populateRecentRequests();
 }
 
@@ -514,110 +556,58 @@ void DigiDollarReceiveWidget::generateNewAddress()
         return;
     }
 
-    CAmount requestedAmount = 0;
-    if (!ParseDigiDollarRequestAmount(m_amountEdit->text(), requestedAmount)) {
+    SendCoinsRecipient recipient;
+    if (!ParseDigiDollarRequestAmount(m_amountEdit->text(), displayCents(), recipient.amount)) {
         Q_EMIT message(tr("Invalid Amount"),
-                       tr("Enter 1.00 to 100,000.00 DD in whole cents, or leave the amount blank."),
+                       displayCents() ? tr("Enter 100 to 10,000,000 DD cents or leave the amount blank.")
+                                      : tr("Enter 1.00 to 100,000.00 DD in whole cents, or leave the amount blank."),
                        QMessageBox::Warning);
         m_amountEdit->setFocus();
         return;
     }
 
-    // Get label from input field
-    QString label = m_labelEdit->text();
-    if (label.isEmpty()) {
-        label = tr("Payment request");
-    }
-
-    // Generate new DD address using wallet model
-    QString newAddress = m_walletModel->getNewDigiDollarAddress(label);
-
-    if (newAddress.isEmpty()) {
+    recipient.label = m_labelEdit->text();
+    recipient.message = m_messageEdit->text();
+    recipient.address = m_walletModel->getNewDigiDollarAddress(recipient.label.isEmpty() ? tr("Payment request") : recipient.label);
+    if (recipient.address.isEmpty()) {
         Q_EMIT message(tr("Error"), tr("Failed to generate new DigiDollar address"), QMessageBox::Critical);
         return;
     }
-
-    if (formatDDURI(newAddress, m_labelEdit->text(), m_amountEdit->text(), m_messageEdit->text()).isEmpty()) {
+    if (DigiDollarReceiveRequestDialog::paymentLink(recipient).isEmpty()) {
         Q_EMIT message(tr("Invalid payment link"), tr("Check the address or shorten the label and message."), QMessageBox::Warning);
         return;
     }
-    m_currentAddress = newAddress;
-    m_currentLabel = m_labelEdit->text();
-    m_currentAmount = requestedAmount > 0 ? FormatDigiDollarRequestAmount(requestedAmount) : QString();
-    m_currentMessage = m_messageEdit->text();
-
-    // Update address display
-    m_addressEdit->setText(m_currentAddress);
-
-    // Update QR code
-    updateQRCode();
-
-    // Show address section (QR image hidden to save space)
-    m_qrFrame->setVisible(true);
-    m_emptyStateLabel->setVisible(false);
-
-    // Create payment request and save to wallet
-    SendCoinsRecipient recipient;
-    recipient.address = m_currentAddress;
-    recipient.label = m_currentLabel;
-
-    recipient.amount = requestedAmount;
-
-    recipient.message = m_currentMessage;
-
-    // Add to recent requests table model (this persists to wallet.dat)
-    if (m_walletModel && m_walletModel->getRecentRequestsTableModel()) {
-        m_walletModel->getRecentRequestsTableModel()->addNewRequest(recipient);
-    }
-
-    // Add to UI table for immediate display
-    const QDateTime date = QDateTime::currentDateTime();
-    QString amountStr = requestedAmount > 0 ? formatDDAmount(requestedAmount / 100.0) : tr("Any");
-    addRequestToTable(date, m_currentLabel, amountStr, m_currentAddress);
-
-    // Show the QR code popup dialog (same as DGB receive behavior)
-    DigiDollarReceiveRequestDialog* dialog = new DigiDollarReceiveRequestDialog(this);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setModel(m_walletModel);
-    dialog->setInfo(recipient);
-    dialog->show();
-}
-
-void DigiDollarReceiveWidget::updateQRCode()
-{
-    if (m_currentAddress.isEmpty()) {
+    auto* requests = m_walletModel->getRecentRequestsTableModel();
+    const int64_t id = requests ? requests->addNewRequest(recipient) : 0;
+    if (!id) {
+        Q_EMIT message(tr("Error"), tr("The address was created, but the payment request could not be saved."), QMessageBox::Critical);
         return;
     }
 
-    // Create payment URI
-    QString uri = formatDDURI(m_currentAddress, m_currentLabel, m_currentAmount, m_currentMessage);
-
-    // Update QR code widget
-    m_qrImage->setQR(uri, m_currentAddress, DigiDollar::MAX_PAYMENT_LINK_BYTES);
+    clearFields();
+    updateRecentRequests();
+    selectRequest(recipient.address, id);
+    showRequest(selectedRow());
 }
 
 void DigiDollarReceiveWidget::onCopyAddressClicked()
 {
-    QApplication::clipboard()->setText(m_currentAddress);
-    Q_EMIT message(tr("Address Copied"), tr("DigiDollar address copied to clipboard"), QMessageBox::Information);
+    copyAddress();
 }
 
 void DigiDollarReceiveWidget::onCopyQRClicked()
 {
-    if (m_qrImage) {
-        m_qrImage->copyImage();
-        Q_EMIT message(tr("QR Code Copied"), tr("QR code image copied to clipboard"), QMessageBox::Information);
-    }
+    if (m_copyQRButton->isEnabled()) m_qrImage->copyImage();
 }
 
 void DigiDollarReceiveWidget::onSaveQRClicked()
 {
-    if (!m_qrImage) {
+    if (!m_saveQRButton->isEnabled()) {
         return;
     }
 
     QString defaultPath = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
-    QString defaultFileName = defaultPath + "/digidollar-" + m_currentAddress.left(8) + ".png";
+    QString defaultFileName = defaultPath + "/digidollar-" + m_addressEdit->text().left(8) + ".png";
 
     QString fileName = QFileDialog::getSaveFileName(this, tr("Save QR Code"),
                                                     defaultFileName, tr("PNG Image (*.png)"));
@@ -638,6 +628,7 @@ void DigiDollarReceiveWidget::onSaveQRClicked()
 void DigiDollarReceiveWidget::onClearClicked()
 {
     clearFields();
+    m_requestsTable->clearSelection();
 }
 
 void DigiDollarReceiveWidget::clearFields()
@@ -645,130 +636,59 @@ void DigiDollarReceiveWidget::clearFields()
     m_labelEdit->clear();
     m_amountEdit->clear();
     m_messageEdit->clear();
-    m_addressEdit->clear();
-    m_currentAddress.clear();
-    m_currentLabel.clear();
-    m_currentAmount.clear();
-    m_currentMessage.clear();
-    m_qrFrame->setVisible(false);
-    m_emptyStateLabel->setVisible(true);
-}
-
-void DigiDollarReceiveWidget::onLabelChanged()
-{
-    m_currentLabel = m_labelEdit->text();
-    if (!m_currentAddress.isEmpty()) {
-        updateQRCode();
-    }
-}
-
-void DigiDollarReceiveWidget::onAmountChanged()
-{
-    m_currentAmount = m_amountEdit->text();
-    if (!m_currentAddress.isEmpty()) {
-        updateQRCode();
-    }
-}
-
-void DigiDollarReceiveWidget::onMessageChanged()
-{
-    m_currentMessage = m_messageEdit->text();
-    if (!m_currentAddress.isEmpty()) {
-        updateQRCode();
-    }
 }
 
 void DigiDollarReceiveWidget::onRecentRequestSelected()
 {
-    bool hasSelection = !m_requestsTable->selectedItems().isEmpty();
-    m_showRequestButton->setEnabled(hasSelection);
-    m_editRequestButton->setEnabled(hasSelection);
-    m_removeRequestButton->setEnabled(hasSelection);
+    const auto selection = m_requestsTable->selectionModel()->selectedRows();
+    m_showRequestButton->setEnabled(!selection.isEmpty());
+    m_editRequestButton->setEnabled(selection.size() == 1);
+    m_removeRequestButton->setEnabled(!selection.isEmpty());
+    m_qrFrame->setVisible(selection.size() == 1);
+    m_emptyStateLabel->setVisible(selection.isEmpty());
 
-    // Keep the "Your DigiDollar Address" panel in sync with the highlighted
-    // request row, matching DGB receive-table UX. Without this, the panel
-    // kept showing the last-generated address instead of the selected one.
-    if (!hasSelection) {
-        return;
-    }
-    int row = selectedRow();
-    if (row < 0 || row >= m_requestsTable->rowCount()) {
-        return;
-    }
-    QTableWidgetItem* addressItem = m_requestsTable->item(row, 3);
-    if (!addressItem) {
-        return;
-    }
-    QString address = addressItem->data(Qt::UserRole).toString();
-    if (address.isEmpty()) {
-        address = addressItem->text();
-    }
-    if (address.isEmpty()) {
-        return;
-    }
-    m_currentAddress = address;
-    if (m_addressEdit) {
-        m_addressEdit->setText(address);
-    }
-    updateQRCode();
-    m_qrFrame->setVisible(true);
-    m_emptyStateLabel->setVisible(false);
+    const int row = selection.size() == 1 ? selection.first().row() : -1;
+    m_addressEdit->setText(addressFromRow(row));
+    RecentRequestEntry entry;
+    const bool saved = requestFromRow(row, entry);
+    const auto link = saved ? DigiDollarReceiveRequestDialog::paymentLink(entry.recipient) : QString{};
+    m_copyAddressButton->setEnabled(saved);
+    m_copyLinkButton->setEnabled(!link.isEmpty());
+    m_qrImage->clear();
+    const bool qr = !link.isEmpty() && m_qrImage->setQR(link, entry.recipient.address, DigiDollar::MAX_PAYMENT_LINK_BYTES);
+    m_copyQRButton->setEnabled(qr);
+    m_saveQRButton->setEnabled(qr);
 }
 
 void DigiDollarReceiveWidget::onShowRequestClicked()
 {
-    if (!m_walletModel) {
-        return;
+    for (const auto& index : m_requestsTable->selectionModel()->selectedRows()) {
+        showRequest(index.row());
     }
+}
 
-    int row = selectedRow();
-    if (row < 0 || row >= m_requestsTable->rowCount()) {
-        LogPrint(BCLog::QT, "DigiDollarReceiveWidget: No valid row selected for Show button\n");
-        return;
-    }
-
-    QString address = addressFromRow(row);
-
-    // Verify this is a current-network DD address before showing dialog.
-    if (!IsCurrentNetworkDigiDollarAddress(address)) {
-        LogPrint(BCLog::QT, "DigiDollarReceiveWidget: Address is not a valid DD address: %s\n",
-                address.toStdString());
-        Q_EMIT message(tr("Error"),
-                      tr("Selected address is not a valid DigiDollar address"),
-                      QMessageBox::Critical);
-        return;
-    }
-
-    SendCoinsRecipient recipient = recipientFromRow(row);
-
-    // Show detailed request dialog
-    DigiDollarReceiveRequestDialog* dialog = new DigiDollarReceiveRequestDialog(this);
+void DigiDollarReceiveWidget::showRequest(int row)
+{
+    RecentRequestEntry entry;
+    if (!requestFromRow(row, entry)) return;
+    auto* dialog = new DigiDollarReceiveRequestDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setModel(m_walletModel);
-    dialog->setInfo(recipient);
+    dialog->setInfo(entry.recipient);
     dialog->show();
 }
 
 void DigiDollarReceiveWidget::onRemoveRequestClicked()
 {
-    int row = m_requestsTable->currentRow();
-    if (row < 0) {
-        return;
+    for (const auto& index : m_requestsTable->selectionModel()->selectedRows()) {
+        RecentRequestEntry entry;
+        if (!requestFromRow(index.row(), entry) ||
+            !m_walletModel->wallet().setAddressReceiveRequest(DecodeDigiDollarAddress(entry.recipient.address.toStdString()), ToString(entry.id), "")) {
+            Q_EMIT message(tr("Error"), tr("Could not remove all selected payment requests."), QMessageBox::Critical);
+            break;
+        }
     }
-
-    const QString address = addressFromRow(row);
-    if (!address.isEmpty() && !removeDigiDollarRequest(address)) {
-        Q_EMIT message(tr("Error"), tr("Failed to remove DigiDollar payment request"), QMessageBox::Critical);
-        return;
-    }
-
-    m_requestsTable->removeRow(row);
-
-    // Update visibility based on remaining rows
-    if (m_requestsTable->rowCount() == 0) {
-        m_requestsTable->setVisible(false);
-        m_noRequestsLabel->setVisible(true);
-    }
+    updateRecentRequests();
 }
 
 void DigiDollarReceiveWidget::onEditRequestClicked()
@@ -782,152 +702,104 @@ void DigiDollarReceiveWidget::onEditRequestClicked()
 
 void DigiDollarReceiveWidget::populateRecentRequests()
 {
-    // Clear existing table entries first
-    m_requestsTable->setRowCount(0);
-
-    if (!m_walletModel) {
-        m_requestsTable->setVisible(false);
-        m_noRequestsLabel->setVisible(true);
-        return;
-    }
-
-    // Load DD addresses directly from wallet storage (not from RecentRequestsTableModel,
-    // which now filters out DD addresses to keep DGB and DD systems separate)
-    std::vector<std::string> requests = m_walletModel->wallet().getAddressReceiveRequests();
-
-    LogPrint(BCLog::QT, "DigiDollarReceiveWidget: Loading DD requests from %d total wallet requests\n", (int)requests.size());
-
-    for (const std::string& requestStr : requests) {
-        // Deserialize the entry
-        std::vector<uint8_t> data(requestStr.begin(), requestStr.end());
-        DataStream ss{data};
-
+    // A wallet refresh or unit switch can change row order. Restore the exact
+    // selected requests, including when several use the same address.
+    std::set<std::pair<QString, int64_t>> selected;
+    for (const auto& index : m_requestsTable->selectionModel()->selectedRows()) {
         RecentRequestEntry entry;
-        try {
-            ss >> entry;
-        } catch (const std::exception&) {
-            continue;  // Skip malformed entries
-        }
-
-        if (entry.id == 0) {
-            continue;  // Should not happen
-        }
-
-        // Get address
-        QString address = entry.recipient.address;
-
-        // Filter: only show DigiDollar requests for the active chain.
-        if (!IsCurrentNetworkDigiDollarAddress(address)) {
-            continue;  // Skip non-DD addresses
-        }
-
-        // Get label
-        QString label = entry.recipient.label;
-
-        // Format amount
-        QString amountStr;
-        if (entry.recipient.amount > 0) {
-            // Amount stored as cents for DD
-            double ddAmount = entry.recipient.amount / 100.0;
-            amountStr = formatDDAmount(ddAmount);
-        } else {
-            amountStr = tr("Any");
-        }
-
-        // Add to table
-        addRequestToTable(entry.date, label, amountStr, address, entry.id);
+        if (requestFromRow(index.row(), entry)) selected.emplace(entry.recipient.address, entry.id);
     }
 
-    // Update visibility based on row count
-    if (m_requestsTable->rowCount() == 0) {
-        m_requestsTable->setVisible(false);
-        m_noRequestsLabel->setVisible(true);
-    } else {
-        m_requestsTable->setVisible(true);
-        m_noRequestsLabel->setVisible(false);
+    QSignalBlocker blocker(m_requestsTable);
+    m_requestsTable->setSortingEnabled(false);
+    m_requestsTable->setRowCount(0);
+    if (m_walletModel) {
+        for (const auto& request : m_walletModel->wallet().getAddressReceiveRequests()) {
+            DataStream stream{MakeUCharSpan(request)};
+            RecentRequestEntry entry;
+            try {
+                stream >> entry;
+            } catch (const std::exception&) {
+                continue;
+            }
+            if (entry.id <= 0 || !IsCurrentNetworkDigiDollarAddress(entry.recipient.address)) continue;
+            addRequestToTable(entry);
+        }
     }
+    m_requestsTable->setSortingEnabled(true);
+    m_requestsTable->setVisible(m_requestsTable->rowCount() > 0);
+    m_noRequestsLabel->setVisible(m_requestsTable->rowCount() == 0);
+    if (!selected.empty()) {
+        for (int i = 0; i < m_requestsTable->rowCount(); ++i) {
+            auto* item = m_requestsTable->item(i, 3);
+            if (selected.count({addressFromRow(i), item->data(Qt::UserRole + 1).toLongLong()})) {
+                m_requestsTable->selectionModel()->select(m_requestsTable->model()->index(i, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            }
+        }
+    }
+    blocker.unblock();
+    onRecentRequestSelected();
 }
 
-void DigiDollarReceiveWidget::addRequestToTable(const QDateTime& date, const QString& label,
-                                                const QString& amount, const QString& address, qint64 id)
+void DigiDollarReceiveWidget::addRequestToTable(const RecentRequestEntry& entry)
 {
-    // Keep the date and request details together while inserting a row.
-    const bool sorting = m_requestsTable->isSortingEnabled();
-    m_requestsTable->setSortingEnabled(false);
-    m_requestsTable->insertRow(0);
+    const auto& date = entry.date;
+    const auto& label = entry.recipient.label;
+    const auto& address = entry.recipient.address;
+    const auto& message = entry.recipient.message;
+    const int row = m_requestsTable->rowCount();
+    m_requestsTable->insertRow(row);
 
     // Date column
     auto* dateItem = new GUIUtil::NumericTableWidgetItem(QLocale::system().toString(date.date(), QLocale::ShortFormat));
     dateItem->setData(Qt::UserRole, date.toSecsSinceEpoch());
     dateItem->setToolTip(date.isValid() ? GUIUtil::dateTimeStr(date) : tr("No date"));
-    m_requestsTable->setItem(0, 0, dateItem);
+    m_requestsTable->setItem(row, 0, dateItem);
 
     // Label column
     QTableWidgetItem* labelItem = new QTableWidgetItem(label.isEmpty() ? tr("-") : label);
     labelItem->setToolTip(label.isEmpty() ? tr("No label") : label);
-    m_requestsTable->setItem(0, 1, labelItem);
+    m_requestsTable->setItem(row, 1, labelItem);
 
     // Amount column
-    QTableWidgetItem* amountItem = new QTableWidgetItem(amount);
+    const QString amount = entry.recipient.amount == 0 ? tr("Any") :
+        FormatRequestAmount(entry.recipient.amount, displayCents()) + QLatin1Char(' ') + m_amountUnit->currentText();
+    auto* amountItem = new GUIUtil::NumericTableWidgetItem(amount);
+    amountItem->setData(Qt::UserRole, static_cast<qlonglong>(entry.recipient.amount));
     amountItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    m_requestsTable->setItem(0, 2, amountItem);
+    m_requestsTable->setItem(row, 2, amountItem);
 
     // Address column - store full address in UserRole for retrieval, show with tooltip
     QTableWidgetItem* addressItem = new QTableWidgetItem(address);
     addressItem->setData(Qt::UserRole, address);  // Store full address
-    addressItem->setData(Qt::UserRole + 1, id);
+    addressItem->setData(Qt::UserRole + 1, static_cast<qlonglong>(entry.id));
+    addressItem->setData(REQUEST_ROLE, QVariant::fromValue(entry));
     addressItem->setToolTip(address.isEmpty() ? tr("No address available") : address);  // Show full address on hover
     addressItem->setFont(GUIUtil::fixedPitchFont());
-    m_requestsTable->setItem(0, 3, addressItem);
-    m_requestsTable->setSortingEnabled(sorting);
-
-    // Show table, hide "no requests" label
-    m_requestsTable->setVisible(true);
-    m_noRequestsLabel->setVisible(false);
-}
-
-QString DigiDollarReceiveWidget::formatDDAmount(double amount) const
-{
-    return QString::number(amount, 'f', 2) + " $DD";
-}
-
-QString DigiDollarReceiveWidget::formatDDURI(const QString& address, const QString& label,
-                                             const QString& amount, const QString& message) const
-{
-    CAmount cents{0};
-    if (!ParseDigiDollarRequestAmount(amount, cents) || !IsCurrentNetworkDigiDollarAddress(address)) return {};
-    DigiDollar::PaymentLink link;
-    link.address = address.toStdString();
-    if (cents != 0) link.amount_cents = cents;
-    link.label = label.toStdString();
-    link.message = message.toStdString();
-    const auto uri = DigiDollar::FormatPaymentLink(link);
-    return uri ? QString::fromStdString(*uri) : QString{};
+    m_requestsTable->setItem(row, 3, addressItem);
+    m_requestsTable->setItem(row, 4, new QTableWidgetItem(message.isEmpty() ? tr("-") : message));
 }
 
 void DigiDollarReceiveWidget::onRecentRequestDoubleClicked(int row, int column)
 {
     Q_UNUSED(column);
-
-    if (!m_walletModel) {
-        return;
-    }
-
-    if (row < 0 || row >= m_requestsTable->rowCount()) {
-        LogPrint(BCLog::QT, "DigiDollarReceiveWidget: Invalid row %d for double-click\n", row);
-        return;
-    }
-
-    m_requestsTable->setCurrentCell(row, 0);
-    onShowRequestClicked();
+    showRequest(row);
 }
 
 int DigiDollarReceiveWidget::selectedRow() const
 {
-    if (!m_requestsTable) {
-        return -1;
+    const auto rows = m_requestsTable->selectionModel()->selectedRows();
+    return rows.size() == 1 ? rows.first().row() : -1;
+}
+
+void DigiDollarReceiveWidget::selectRequest(const QString& address, int64_t id)
+{
+    for (int i = 0; i < m_requestsTable->rowCount(); ++i) {
+        if (addressFromRow(i) == address && m_requestsTable->item(i, 3)->data(Qt::UserRole + 1).toLongLong() == id) {
+            m_requestsTable->selectRow(i);
+            return;
+        }
     }
-    return m_requestsTable->currentRow();
 }
 
 QString DigiDollarReceiveWidget::addressFromRow(int row) const
@@ -947,93 +819,24 @@ QString DigiDollarReceiveWidget::addressFromRow(int row) const
     return address;
 }
 
-SendCoinsRecipient DigiDollarReceiveWidget::recipientFromRow(int row) const
-{
-    RecentRequestEntry entry;
-    if (findDigiDollarRequest(addressFromRow(row), entry)) {
-        return entry.recipient;
-    }
-
-    SendCoinsRecipient recipient;
-    recipient.address = addressFromRow(row);
-    QTableWidgetItem* labelItem = m_requestsTable->item(row, 1);
-    QTableWidgetItem* amountItem = m_requestsTable->item(row, 2);
-    recipient.label = labelItem ? labelItem->text() : QString();
-    if (recipient.label == tr("-")) recipient.label.clear();
-    if (amountItem) {
-        QString amountStr = amountItem->text();
-        if (amountStr != tr("Any") && !amountStr.isEmpty()) {
-            amountStr.remove(" $DD");
-            amountStr.remove(" DD");
-            const auto parsed = DigiDollar::ParseDDAmount(amountStr.toStdString(), DigiDollar::DDAmountUnit::DOLLARS,
-                                                         DigiDollar::DD_AMOUNT_NO_CAP);
-            if (parsed.ok()) recipient.amount = parsed.cents;
-        }
-    }
-    return recipient;
-}
-
 bool DigiDollarReceiveWidget::getSelectedRequest(RecentRequestEntry& entry) const
 {
-    return findDigiDollarRequest(addressFromRow(selectedRow()), entry);
+    return requestFromRow(selectedRow(), entry);
 }
 
-bool DigiDollarReceiveWidget::findDigiDollarRequest(const QString& address, RecentRequestEntry& entry) const
+bool DigiDollarReceiveWidget::requestFromRow(int row, RecentRequestEntry& entry) const
 {
-    if (!m_walletModel || address.isEmpty() || !IsCurrentNetworkDigiDollarAddress(address)) {
-        return false;
-    }
-
-    for (const std::string& requestStr : m_walletModel->wallet().getAddressReceiveRequests()) {
-        std::vector<uint8_t> data(requestStr.begin(), requestStr.end());
-        DataStream ss{data};
-        RecentRequestEntry candidate;
-        try {
-            ss >> candidate;
-        } catch (const std::exception&) {
-            continue;
-        }
-        if (candidate.recipient.address == address &&
-            IsCurrentNetworkDigiDollarAddress(candidate.recipient.address)) {
-            entry = candidate;
-            return true;
-        }
-    }
-    return false;
-}
-
-bool DigiDollarReceiveWidget::updateDigiDollarRequest(const RecentRequestEntry& entry)
-{
-    if (!m_walletModel || entry.id == 0 ||
-        !IsCurrentNetworkDigiDollarAddress(entry.recipient.address)) {
-        return false;
-    }
-
-    DataStream ss{};
-    ss << entry;
-    const CTxDestination request_dest = DecodeDigiDollarAddress(entry.recipient.address.toStdString());
-    if (!m_walletModel->wallet().setAddressReceiveRequest(request_dest, ToString(entry.id), ss.str())) {
-        return false;
-    }
-    const CTxDestination address_book_dest = DecodeDigiDollarAddress(entry.recipient.address.toStdString());
-    return m_walletModel->wallet().setAddressBook(address_book_dest, entry.recipient.label.toStdString(),
-                                                  wallet::AddressPurpose::DIGIDOLLAR);
-}
-
-bool DigiDollarReceiveWidget::removeDigiDollarRequest(const QString& address)
-{
-    RecentRequestEntry entry;
-    if (!findDigiDollarRequest(address, entry)) {
-        return false;
-    }
-    const CTxDestination dest = DecodeDigiDollarAddress(entry.recipient.address.toStdString());
-    return m_walletModel->wallet().setAddressReceiveRequest(dest, ToString(entry.id), "");
+    const auto address = addressFromRow(row);
+    if (!m_walletModel || !IsCurrentNetworkDigiDollarAddress(address)) return false;
+    const auto* item = m_requestsTable->item(row, 3);
+    entry = item->data(REQUEST_ROLE).value<RecentRequestEntry>();
+    return entry.id > 0 && entry.id == item->data(Qt::UserRole + 1).toLongLong() && entry.recipient.address == address;
 }
 
 bool DigiDollarReceiveWidget::editDigiDollarRequest(int row)
 {
     RecentRequestEntry entry;
-    if (!findDigiDollarRequest(addressFromRow(row), entry)) {
+    if (!requestFromRow(row, entry)) {
         Q_EMIT message(tr("Error"), tr("Selected DigiDollar request was not found"), QMessageBox::Critical);
         return false;
     }
@@ -1047,13 +850,11 @@ bool DigiDollarReceiveWidget::editDigiDollarRequest(int row)
     labelEdit->setObjectName("ddRequestLabelEdit");
     labelLabel->setBuddy(labelEdit);
 
-    QLabel* amountLabel = new QLabel(tr("&Amount:"), &dialog);
-    QDoubleSpinBox* amountEdit = new QDoubleSpinBox(&dialog);
+    const bool cents = displayCents();
+    auto* amountLabel = new QLabel(tr("&Amount (%1):").arg(m_amountUnit->currentText()), &dialog);
+    auto* amountEdit = new QLineEdit(&dialog);
     amountEdit->setObjectName("ddRequestAmountEdit");
-    amountEdit->setDecimals(2);
-    amountEdit->setRange(0.00, 100000000.00);
-    amountEdit->setSuffix(QStringLiteral(" $DD"));
-    amountEdit->setValue(entry.recipient.amount > 0 ? entry.recipient.amount / 100.0 : 0.0);
+    if (entry.recipient.amount != 0) amountEdit->setText(FormatRequestAmount(entry.recipient.amount, cents));
     amountLabel->setBuddy(amountEdit);
 
     QLabel* messageLabel = new QLabel(tr("&Message:"), &dialog);
@@ -1065,48 +866,48 @@ bool DigiDollarReceiveWidget::editDigiDollarRequest(int row)
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
-    layout->addWidget(labelLabel, 0, 0);
-    layout->addWidget(labelEdit, 0, 1);
-    layout->addWidget(amountLabel, 1, 0);
-    layout->addWidget(amountEdit, 1, 1);
-    layout->addWidget(messageLabel, 2, 0);
-    layout->addWidget(messageEdit, 2, 1);
-    layout->addWidget(buttons, 3, 0, 1, 2);
+    auto* address = new QLineEdit(entry.recipient.address, &dialog);
+    address->setReadOnly(true);
+    layout->addWidget(address, 0, 0, 1, 2);
+    layout->addWidget(labelLabel, 1, 0);
+    layout->addWidget(labelEdit, 1, 1);
+    layout->addWidget(amountLabel, 2, 0);
+    layout->addWidget(amountEdit, 2, 1);
+    layout->addWidget(messageLabel, 3, 0);
+    layout->addWidget(messageEdit, 3, 1);
+    layout->addWidget(buttons, 4, 0, 1, 2);
 
     if (dialog.exec() != QDialog::Accepted) {
         return false;
     }
 
+    const bool rename = entry.recipient.label != labelEdit->text();
     entry.recipient.label = labelEdit->text();
     entry.recipient.message = messageEdit->text();
-    const QString amount = amountEdit->value() == 0 ? QString{} : QString::number(amountEdit->value(), 'f', 2);
-    if (!ParseDigiDollarRequestAmount(amount, entry.recipient.amount) ||
-        formatDDURI(entry.recipient.address, entry.recipient.label, amount, entry.recipient.message).isEmpty()) {
+    if (!ParseDigiDollarRequestAmount(amountEdit->text(), cents, entry.recipient.amount) ||
+        DigiDollarReceiveRequestDialog::paymentLink(entry.recipient).isEmpty()) {
         Q_EMIT message(tr("Invalid payment link"), tr("Check the text length and amount (1.00 to 100,000.00 DD or blank)."), QMessageBox::Warning);
         return false;
     }
 
-    if (!updateDigiDollarRequest(entry)) {
+    if (!m_walletModel->getRecentRequestsTableModel()->updateRequest(entry)) {
+        updateRecentRequests();
         Q_EMIT message(tr("Error"), tr("Failed to update DigiDollar payment request"), QMessageBox::Critical);
         return false;
     }
-
-    updateRecentRequests();
-    for (int i = 0; i < m_requestsTable->rowCount(); ++i) {
-        if (addressFromRow(i) == entry.recipient.address) {
-            m_requestsTable->selectRow(i);
-            break;
-        }
+    if (rename && !m_walletModel->wallet().setAddressBook(DecodeDigiDollarAddress(entry.recipient.address.toStdString()),
+                                                          entry.recipient.label.toStdString(), wallet::AddressPurpose::DIGIDOLLAR)) {
+        Q_EMIT message(tr("Address book"), tr("The request was saved, but the address book label could not be updated."), QMessageBox::Warning);
     }
+    updateRecentRequests();
     return true;
 }
 
 void DigiDollarReceiveWidget::showContextMenu(const QPoint &point)
 {
-    if (selectedRow() < 0) {
-        return;
-    }
-
+    const int row = m_requestsTable->rowAt(point.y());
+    if (row < 0) return;
+    m_requestsTable->selectRow(row);
     RecentRequestEntry entry;
     if (!getSelectedRequest(entry)) {
         return;
@@ -1133,10 +934,7 @@ void DigiDollarReceiveWidget::copyURI()
         return;
     }
 
-    QString uri = formatDDURI(entry.recipient.address,
-                              entry.recipient.label,
-                              entry.recipient.amount != 0 ? FormatDigiDollarRequestAmount(entry.recipient.amount) : QString(),
-                              entry.recipient.message);
+    const auto uri = DigiDollarReceiveRequestDialog::paymentLink(entry.recipient);
     if (uri.isEmpty()) {
         Q_EMIT message(tr("Payment link"), tr("Check the address, text length and amount (1.00 to 100,000.00 DD or blank)."), QMessageBox::Warning);
         return;
@@ -1182,8 +980,7 @@ void DigiDollarReceiveWidget::copyAmount()
     }
 
     if (entry.recipient.amount > 0) {
-        double ddAmount = entry.recipient.amount / 100.0;
-        GUIUtil::setClipboard(QString::number(ddAmount, 'f', 8));
+        GUIUtil::setClipboard(FormatRequestAmount(entry.recipient.amount, displayCents()));
     }
 }
 

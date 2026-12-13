@@ -13,6 +13,7 @@
 #include <qt/walletmodel.h>
 #include <primitives/transaction.h>
 
+#include <memory>
 #include <vector>
 
 class ClientModel;
@@ -101,6 +102,20 @@ private:
     void setupUI();
     void setupCoinControlSection();
     void setupAddressSection();
+    void setupRecipientRows();
+    void showEvent(QShowEvent* event) override;
+    void changeAmountUnit(bool cents);
+    bool displaysCents() const;
+    void addRecipient();
+    void removeRecipient(int index);
+    void setRecipientControlsEnabled(bool enabled);
+    QList<QPair<QString, qint64>> paymentRecipients() const;
+    void setPaymentRecipients(const QList<QPair<QString, qint64>>& recipients);
+    CAmount paymentTotal() const;
+    QString recipientProblem() const;
+    void updateRecipientRows();
+    bool insertInvoice(const QString& address, CAmount cents, const QString& message);
+    void useRemainingBalance(int index);
     void setupAmountSection();
     void setupNoteSection();
     void setupFeeSection();
@@ -133,9 +148,10 @@ private:
     void showError(const QString& title, const QString& message);
     void showWarning(const QString& title, const QString& message);
     bool checkWalletState();
-    bool showConfirmationDialog(const QString& address, double amount);
+    bool showConfirmationDialog(const WalletModel::DigiDollarRecipients& recipients, CAmount total, CAmount fee);
     QString buildSuccessMessage(const QString& txid, double amount) const;
-    void executeTransfer(const QString& address, double amount);
+    void executeTransfer(const WalletModel::DigiDollarRecipients& recipients, CAmount total, const QString& note,
+                         const std::vector<COutPoint>* preset_inputs);
     void showSuccess(const QString& txid, double amount);
     void showBackendError(int status, const QString& reasonFailed);
 
@@ -157,7 +173,8 @@ private:
     QGridLayout* m_amountLayout;
     QLabel* m_amountLabel;
     QLineEdit* m_amountEdit;
-    QLabel* m_amountSuffix;
+    struct RecipientRows;
+    std::unique_ptr<RecipientRows> m_rows;
     QPushButton* m_useAvailableBalanceButton;
     QLabel* m_amountValidationLabel;
     QLabel* m_usdEquivalentLabel;

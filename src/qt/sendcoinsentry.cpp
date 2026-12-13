@@ -14,10 +14,66 @@
 #include <qt/paymentlink.h>
 #include <qt/optionsmodel.h>
 #include <qt/platformstyle.h>
+#include <qt/qrimagewidget.h>
 #include <qt/walletmodel.h>
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDialogButtonBox>
+#include <QHBoxLayout>
+#include <QPushButton>
+#include <QVBoxLayout>
+
+QWidget* PaymentLinks::CreateSenderMessage(QWidget* parent)
+{
+    auto* row = new QWidget(parent);
+    row->setObjectName("senderMessageRow");
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto* text = new QLineEdit(row);
+    text->setObjectName("senderMessage");
+    text->setMaxLength(256);
+    text->setPlaceholderText(QApplication::translate("PaymentLinks", "Message to share manually (not sent with payment)"));
+    text->setToolTip(QApplication::translate("PaymentLinks", "Copy or show this text before sending. The wallet does not save it."));
+    auto* copy = new QPushButton(QApplication::translate("PaymentLinks", "Copy message"), row);
+    copy->setObjectName("copySenderMessage");
+    auto* show = new QPushButton(QApplication::translate("PaymentLinks", "Show QR code"), row);
+    show->setObjectName("showSenderQR");
+#ifndef USE_QRCODE
+    show->hide();
+#endif
+    layout->addWidget(text, 1);
+    layout->addWidget(copy);
+    layout->addWidget(show);
+    for (auto* button : {copy, show}) {
+        button->setAutoDefault(false);
+        button->setEnabled(false);
+        QObject::connect(text, &QLineEdit::textChanged, button, [button](const QString& value) {
+            button->setEnabled(!value.trimmed().isEmpty() && !value.contains(QChar::Null));
+        });
+    }
+    QObject::connect(copy, &QPushButton::clicked, row, [text] {
+        QApplication::clipboard()->setText(text->text());
+    });
+    QObject::connect(show, &QPushButton::clicked, row, [row, text] {
+        QDialog dialog(row);
+        dialog.setWindowTitle(QApplication::translate("PaymentLinks", "Message only"));
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* qr = new QRImageWidget(&dialog);
+        qr->setQR(text->text(), {}, text->maxLength());
+        layout->addWidget(qr, 0, Qt::AlignCenter);
+        auto* close = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        QObject::connect(close, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        layout->addWidget(close);
+        dialog.exec();
+    });
+    return row;
+}
+
+void PaymentLinks::ClearSenderMessage(QWidget* row)
+{
+    row->findChild<QLineEdit*>("senderMessage")->clear();
+}
 
 SendCoinsEntry::SendCoinsEntry(const PlatformStyle *_platformStyle, QWidget *parent) :
     QWidget(parent),
@@ -36,6 +92,11 @@ SendCoinsEntry::SendCoinsEntry(const PlatformStyle *_platformStyle, QWidget *par
     GUIUtil::setupAddressWidget(ui->payTo, this);
     new PaymentLinks::PasteFilter(ui->payTo, ui->pasteButton);
     ui->messageTextLabel->setTextFormat(Qt::PlainText);
+    ui->messageTextLabel->setWordWrap(true);
+    m_sender_message = PaymentLinks::CreateSenderMessage(this);
+    ui->gridLayout->removeWidget(ui->line);
+    ui->gridLayout->addWidget(m_sender_message, 4, 1);
+    ui->gridLayout->addWidget(ui->line, 5, 0, 1, 2);
 
     // Connect signals
     connect(ui->payAmount, &DigiByteAmountField::valueChanged, this, &SendCoinsEntry::payAmountChanged);
@@ -74,6 +135,9 @@ void SendCoinsEntry::on_addressBookButton_clicked()
 
 void SendCoinsEntry::on_payTo_textChanged(const QString &address)
 {
+    if (m_sender_message && !recipient.address.isEmpty() && recipient.address != address) {
+        PaymentLinks::ClearSenderMessage(m_sender_message);
+    }
     ui->messageTextLabel->clear();
     ui->messageTextLabel->hide();
     ui->messageLabel->hide();
@@ -93,6 +157,8 @@ void SendCoinsEntry::setModel(WalletModel *_model)
 
 void SendCoinsEntry::clear()
 {
+    PaymentLinks::ClearSenderMessage(m_sender_message);
+    recipient = SendCoinsRecipient{};
     // clear UI elements for normal payment
     ui->payTo->clear();
     ui->addAsLabel->clear();
@@ -182,6 +248,7 @@ QWidget *SendCoinsEntry::setupTabChain(QWidget *prev)
 
 void SendCoinsEntry::setValue(const SendCoinsRecipient &value)
 {
+    PaymentLinks::ClearSenderMessage(m_sender_message);
     recipient = value;
     ui->payTo->setText(recipient.address);
     ui->addAsLabel->clear();
@@ -192,8 +259,7 @@ void SendCoinsEntry::setValue(const SendCoinsRecipient &value)
         details.prepend(tr("Payment link label: %1").arg(recipient.label) + (details.isEmpty() ? QString{} : QStringLiteral("\n")));
     }
     ui->messageTextLabel->setText(details);
-    ui->messageTextLabel->setVisible(!details.isEmpty());
-    ui->messageLabel->setVisible(!details.isEmpty());
+    setPrivacy(m_privacy);
     if (value.amount) {
         ui->payAmount->setValue(value.amount);
         // A previous draft's fee setting must not reduce a requested amount.
@@ -217,7 +283,17 @@ void SendCoinsEntry::setAmount(const CAmount &amount)
 bool SendCoinsEntry::isClear()
 {
     return ui->payTo->text().isEmpty() && ui->addAsLabel->text().isEmpty() &&
-           ui->payAmount->value() == 0 && ui->messageTextLabel->text().isEmpty();
+           ui->payAmount->value() == 0 && ui->messageTextLabel->text().isEmpty() &&
+           m_sender_message->findChild<QLineEdit*>("senderMessage")->text().isEmpty();
+}
+
+void SendCoinsEntry::setPrivacy(bool privacy)
+{
+    m_privacy = privacy;
+    m_sender_message->setVisible(!privacy);
+    const bool visible = !privacy && !ui->messageTextLabel->text().isEmpty();
+    ui->messageTextLabel->setVisible(visible);
+    ui->messageLabel->setVisible(visible);
 }
 
 void SendCoinsEntry::setFocus()

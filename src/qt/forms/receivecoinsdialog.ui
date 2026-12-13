@@ -10,7 +10,7 @@
     <height>396</height>
    </rect>
   </property>
-  <layout class="QVBoxLayout" name="verticalLayout" stretch="0,0,1">
+  <layout class="QVBoxLayout" name="verticalLayout" stretch="0,0,0,1">
    <item>
     <widget class="QFrame" name="frame2">
      <property name="sizePolicy">
@@ -247,6 +247,50 @@
     </spacer>
    </item>
    <item>
+    <widget class="QFrame" name="requestPreview">
+     <layout class="QVBoxLayout" name="previewLayout">
+      <item>
+       <widget class="QLineEdit" name="addressEdit">
+        <property name="readOnly"><bool>true</bool></property>
+        <property name="alignment"><set>Qt::AlignCenter</set></property>
+        <property name="accessibleName"><string>Selected receiving address</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QRImageWidget" name="requestQR"/>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="previewButtons">
+        <item>
+         <widget class="QPushButton" name="copyAddressButton">
+          <property name="text"><string>Copy Address</string></property>
+          <property name="autoDefault"><bool>false</bool></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="copyLinkButton">
+          <property name="text"><string>Copy Payment Link</string></property>
+          <property name="autoDefault"><bool>false</bool></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="copyQRButton">
+          <property name="text"><string>Copy QR Code</string></property>
+          <property name="autoDefault"><bool>false</bool></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="saveQRButton">
+          <property name="text"><string>Save QR Code...</string></property>
+          <property name="autoDefault"><bool>false</bool></property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
     <widget class="QFrame" name="frame">
      <property name="sizePolicy">
       <sizepolicy hsizetype="Preferred" vsizetype="Expanding">
@@ -310,6 +354,13 @@
          </widget>
         </item>
         <item>
+         <widget class="QPushButton" name="editRequestButton">
+          <property name="enabled"><bool>false</bool></property>
+          <property name="text"><string>Edit</string></property>
+          <property name="autoDefault"><bool>false</bool></property>
+         </widget>
+        </item>
+        <item>
          <widget class="QPushButton" name="removeRequestButton">
           <property name="enabled">
            <bool>false</bool>
@@ -356,6 +407,11 @@
    <header>qt/digibyteamountfield.h</header>
    <container>1</container>
   </customwidget>
+  <customwidget>
+   <class>QRImageWidget</class>
+   <extends>QLabel</extends>
+   <header>qt/qrimagewidget.h</header>
+  </customwidget>
  </customwidgets>
  <tabstops>
   <tabstop>reqLabel</tabstop>
@@ -364,8 +420,14 @@
   <tabstop>reqMessage</tabstop>
   <tabstop>receiveButton</tabstop>
   <tabstop>clearButton</tabstop>
+  <tabstop>addressEdit</tabstop>
+  <tabstop>copyAddressButton</tabstop>
+  <tabstop>copyLinkButton</tabstop>
+  <tabstop>copyQRButton</tabstop>
+  <tabstop>saveQRButton</tabstop>
   <tabstop>recentRequestsView</tabstop>
   <tabstop>showRequestButton</tabstop>
+  <tabstop>editRequestButton</tabstop>
   <tabstop>removeRequestButton</tabstop>
  </tabstops>
  <resources>

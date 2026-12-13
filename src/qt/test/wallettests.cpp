@@ -306,8 +306,16 @@ void TestGUI(interfaces::Node& node, const std::shared_ptr<wallet::CWallet>& wal
     // Send two transactions, and verify they are added to transaction list.
     TransactionTableModel* transactionTableModel = walletModel.getTransactionTableModel();
     QCOMPARE(transactionTableModel->rowCount({}), 105);
+    auto* note = sendCoinsDialog.findChild<QLineEdit*>("localNote");
+    QVERIFY(note);
+    note->setText("Private reference 42");
     uint256 txid1 = SendCoins(*wallet.get(), sendCoinsDialog, PKHash(), 5 * COIN, /*rbf=*/false);
+    const auto first_tx = walletModel.wallet().getWalletTx(txid1);
+    QVERIFY(first_tx.value_map.count("comment"));
+    QCOMPARE(first_tx.value_map.at("comment"), std::string{"Private reference 42"});
+    QVERIFY(note->text().isEmpty());
     uint256 txid2 = SendCoins(*wallet.get(), sendCoinsDialog, PKHash(), 10 * COIN, /*rbf=*/true);
+    QVERIFY(!walletModel.wallet().getWalletTx(txid2).value_map.count("comment"));
     // Transaction table model updates on a QueuedConnection, so process events to ensure it's updated.
     qApp->processEvents();
     QCOMPARE(transactionTableModel->rowCount({}), 107);
@@ -399,9 +407,37 @@ void TestGUI(interfaces::Node& node, const std::shared_ptr<wallet::CWallet>& wal
     QCOMPARE(entry.recipient.sPaymentRequest, std::string{});
     QCOMPARE(entry.recipient.authenticatedMerchant, QString{});
 
-    // Check Remove button
     QTableView* table = receiveCoinsDialog.findChild<QTableView*>("recentRequestsView");
     table->selectRow(currentRowCount-1);
+    QCOMPARE(requestTableModel->columnCount({}), 5);
+    QCOMPARE(requestTableModel->index(currentRowCount - 1, RecentRequestsTableModel::Address).data().toString(), address);
+    auto* edit = receiveCoinsDialog.findChild<QPushButton*>("editRequestButton");
+    QVERIFY(edit && edit->isEnabled());
+    QTimer::singleShot(0, &receiveCoinsDialog, [] {
+        auto* editor = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        QVERIFY(editor);
+        auto* message = editor->findChild<QLineEdit*>("requestMessageEdit");
+        auto* amount = editor->findChild<DigiByteAmountField*>("requestAmountEdit");
+        if (!message || !amount) {
+            editor->reject();
+            QFAIL("Missing request fields");
+        }
+        message->setText("Invoice #2");
+        amount->setValue(2 * COIN);
+        editor->accept();
+    });
+    edit->click();
+    requests = walletModel.wallet().getAddressReceiveRequests();
+    QCOMPARE(requests.size(), size_t{1});
+    RecentRequestEntry edited;
+    DataStream{MakeUCharSpan(requests.front())} >> edited;
+    QCOMPARE(edited.id, entry.id);
+    QCOMPARE(edited.date, entry.date);
+    QCOMPARE(edited.recipient.address, address);
+    QCOMPARE(edited.recipient.amount, 2 * COIN);
+    QCOMPARE(edited.recipient.message, QString{"Invoice #2"});
+
+    // Check Remove button
     QPushButton* removeRequestButton = receiveCoinsDialog.findChild<QPushButton*>("removeRequestButton");
     removeRequestButton->click();
     QCOMPARE(requestTableModel->rowCount({}), currentRowCount-1);
@@ -529,8 +565,27 @@ void WalletTests::paymentLinkRecipientRows()
     QCOMPARE(entry->getValue().label, payment.label);
     QCOMPARE(entry->getValue().message, payment.message);
 
+    auto* sender = entry->findChild<QLineEdit*>("senderMessage");
+    auto* copy = entry->findChild<QPushButton*>("copySenderMessage");
+    auto* note = dialog.findChild<QLineEdit*>("localNote");
+    QVERIFY(sender && copy && note);
+    QVERIFY(!copy->isEnabled());
+    sender->setText("Danke & Grüße #01");
+    note->setText("Only in my wallet");
+    copy->click();
+    QCOMPARE(QApplication::clipboard()->text(), sender->text());
+    QCOMPARE(entry->getValue().message, payment.message);
+    dialog.setPrivacy(true);
+    QVERIFY(sender->parentWidget()->isHidden());
+    QVERIFY(note->isHidden());
+    dialog.setPrivacy(false);
+    QVERIFY(!sender->parentWidget()->isHidden());
+    QVERIFY(!note->isHidden());
+
     // A real amount-only draft must survive cancellation, including its fee option.
     entry->clear();
+    QVERIFY(sender->text().isEmpty());
+    QVERIFY(!copy->isEnabled());
     entry->setAmount(COIN / 1000);
     entry->checkSubtractFeeFromAmount();
     ConfirmMessage(nullptr, std::chrono::milliseconds{0});
@@ -556,6 +611,15 @@ void WalletTests::paymentLinkRecipientRows()
     QVERIFY(dialog.handlePaymentRequest(other));
     QCOMPARE(entries->count(), 2);
     QCOMPARE(entry->getValue().address, payment.address);
+    const auto messages = dialog.findChildren<QLineEdit*>("senderMessage");
+    QCOMPARE(messages.size(), 2);
+    sender->setText("First recipient only");
+    for (auto* field : messages) {
+        if (field != sender) QVERIFY(field->text().isEmpty());
+    }
+    dialog.clear();
+    QVERIFY(note->text().isEmpty());
+    QCOMPARE(entries->count(), 1);
 }
 
 void WalletTests::sendValidationExplainsInvalidFields()

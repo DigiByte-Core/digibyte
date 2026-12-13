@@ -59,6 +59,9 @@ private:
     const PlatformStyle *platformStyle;
 
     QModelIndex selectedRow();
+    void editRequest();
+    void selectRequest(const QString& address, int64_t id);
+    void updatePreview();
     void copyColumnToClipboard(int column);
 
 private Q_SLOTS:

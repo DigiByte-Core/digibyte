@@ -35,6 +35,7 @@
 #include <memory>
 
 #include <QFontMetrics>
+#include <QLineEdit>
 #include <QScrollBar>
 #include <QSettings>
 #include <QTextDocument>
@@ -72,6 +73,12 @@ SendCoinsDialog::SendCoinsDialog(const PlatformStyle *_platformStyle, QWidget *p
     platformStyle(_platformStyle)
 {
     ui->setupUi(this);
+    m_local_note = new QLineEdit(this);
+    m_local_note->setObjectName("localNote");
+    m_local_note->setPlaceholderText(tr("Private note for this transaction (saved in this wallet only)"));
+    m_local_note->setToolTip(tr("Saved when this wallet sends the transaction. Excluded from payment links and PSBTs."));
+    m_local_note->setMaxLength(256);
+    ui->verticalLayout->insertWidget(2, m_local_note);
 
     if (!_platformStyle->getImagesOnButtons()) {
         ui->addButton->setIcon(QIcon());
@@ -146,8 +153,20 @@ void SendCoinsDialog::setClientModel(ClientModel *_clientModel)
     }
 }
 
+void SendCoinsDialog::setPrivacy(bool privacy)
+{
+    m_privacy = privacy;
+    m_local_note->setVisible(!privacy);
+    for (int i = 0; i < ui->entries->count(); ++i) {
+        if (auto* entry = qobject_cast<SendCoinsEntry*>(ui->entries->itemAt(i)->widget())) {
+            entry->setPrivacy(privacy);
+        }
+    }
+}
+
 void SendCoinsDialog::setModel(WalletModel *_model)
 {
+    if (model != _model) m_local_note->clear();
     this->model = _model;
 
     if(_model && _model->getOptionsModel())
@@ -555,7 +574,7 @@ void SendCoinsDialog::sendButtonClicked([[maybe_unused]] bool checked)
         // failed, or more signatures are needed.
         if (broadcast) {
             // now send the prepared transaction
-            model->sendCoins(*m_current_transaction);
+            model->sendCoins(*m_current_transaction, m_local_note->text().trimmed());
             Q_EMIT coinsSent(m_current_transaction->getWtx()->GetHash());
             send_failure = false;
         }
@@ -572,6 +591,7 @@ void SendCoinsDialog::sendButtonClicked([[maybe_unused]] bool checked)
 void SendCoinsDialog::clear()
 {
     m_current_transaction.reset();
+    m_local_note->clear();
 
     // Clear coin control settings
     m_coin_control->UnSelectAll();
@@ -603,6 +623,7 @@ SendCoinsEntry *SendCoinsDialog::addEntry()
 {
     SendCoinsEntry *entry = new SendCoinsEntry(platformStyle, this);
     entry->setModel(model);
+    entry->setPrivacy(m_privacy);
     ui->entries->addWidget(entry);
     connect(entry, &SendCoinsEntry::paymentLinkPasted, this, &SendCoinsDialog::paymentLinkPasted);
     connect(entry, &SendCoinsEntry::removeEntry, this, &SendCoinsDialog::removeEntry);

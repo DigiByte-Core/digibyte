@@ -31,6 +31,7 @@ public:
 
     void setModel(WalletModel *model);
     void setInfo(const SendCoinsRecipient &info);
+    static QString paymentLink(const SendCoinsRecipient& info, bool check_network = true);
     /** Test hook for save-failure handling without opening a file dialog. */
     QString saveQRImageForTesting(const QString& fileName) const;
 
