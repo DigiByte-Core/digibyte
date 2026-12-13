@@ -6300,6 +6300,7 @@ void DigiDollarWidgetTests::failedMintsKeepTheirWalletStatus()
         if (QApplication::platformName() != "minimal") {
             action->ensurePolished();
             QVERIFY(action->width() >= action->sizeHint().width());
+            QVERIFY(table->columnWidth(DigiDollarPositionsWidget::COL_ACTIONS) >= action->width());
         }
     }
 
