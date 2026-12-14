@@ -29,7 +29,9 @@ class QRImageWidget : public QLabel
 public:
     explicit QRImageWidget(QWidget *parent = nullptr);
     bool setQR(const QString& data, const QString& text = "");
+    bool setQR(const QString& data, const QString& text, int max_uri_length);
     QImage exportImage();
+    bool saveImageToFile(const QString& fileName);
 
 public Q_SLOTS:
     void saveImage();

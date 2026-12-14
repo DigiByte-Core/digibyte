@@ -237,7 +237,7 @@
      <item>
       <widget class="QPushButton" name="btnCopyURI">
        <property name="text">
-        <string>Copy &amp;URI</string>
+        <string>Copy Payment &amp;Link</string>
        </property>
        <property name="autoDefault">
         <bool>false</bool>
@@ -270,7 +270,7 @@
      <item>
       <widget class="QPushButton" name="btnSaveAs">
        <property name="text">
-        <string>&amp;Save Image…</string>
+        <string>&amp;Save QR Code…</string>
        </property>
        <property name="autoDefault">
         <bool>false</bool>

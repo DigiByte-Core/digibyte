@@ -13,6 +13,7 @@
 #include <qt/walletmodel.h>
 #include <primitives/transaction.h>
 
+#include <memory>
 #include <vector>
 
 class ClientModel;
@@ -58,6 +59,7 @@ public:
     void setWalletModel(WalletModel* model);
     void setClientModel(ClientModel* model);
     void updateView();
+    bool handleInvoiceLink(const QString& uri);
 
     /** Test hook for exercising coin-control summary/preflight state without opening the modal dialog. */
     void setSelectedDigiDollarInputsForTesting(const std::vector<COutPoint>& inputs);
@@ -67,6 +69,7 @@ public:
     QString successMessageForTesting(const QString& txid, double amount) const;
 
 Q_SIGNALS:
+    void paymentLinkPasted(const QString& uri);
     /** Fired when a message should be reported to the user */
     void message(const QString &title, const QString &message, unsigned int style);
 
@@ -99,6 +102,20 @@ private:
     void setupUI();
     void setupCoinControlSection();
     void setupAddressSection();
+    void setupRecipientRows();
+    void showEvent(QShowEvent* event) override;
+    void changeAmountUnit(bool cents);
+    bool displaysCents() const;
+    void addRecipient();
+    void removeRecipient(int index);
+    void setRecipientControlsEnabled(bool enabled);
+    QList<QPair<QString, qint64>> paymentRecipients() const;
+    void setPaymentRecipients(const QList<QPair<QString, qint64>>& recipients);
+    CAmount paymentTotal() const;
+    QString recipientProblem() const;
+    void updateRecipientRows();
+    bool insertInvoice(const QString& address, CAmount cents, const QString& message);
+    void useRemainingBalance(int index);
     void setupAmountSection();
     void setupNoteSection();
     void setupFeeSection();
@@ -131,9 +148,10 @@ private:
     void showError(const QString& title, const QString& message);
     void showWarning(const QString& title, const QString& message);
     bool checkWalletState();
-    bool showConfirmationDialog(const QString& address, double amount);
+    bool showConfirmationDialog(const WalletModel::DigiDollarRecipients& recipients, CAmount total, CAmount fee);
     QString buildSuccessMessage(const QString& txid, double amount) const;
-    void executeTransfer(const QString& address, double amount);
+    void executeTransfer(const WalletModel::DigiDollarRecipients& recipients, CAmount total, CAmount max_fee, const QString& note,
+                         const std::vector<COutPoint>* preset_inputs);
     void showSuccess(const QString& txid, double amount);
     void showBackendError(int status, const QString& reasonFailed);
 
@@ -148,13 +166,15 @@ private:
     QToolButton* m_pasteAddressButton;
     QToolButton* m_addressBookButton;
     QLabel* m_addressValidationLabel;
+    QLabel* m_invoiceNotice{nullptr};
 
     // Amount section
     QFrame* m_amountFrame;
     QGridLayout* m_amountLayout;
     QLabel* m_amountLabel;
     QLineEdit* m_amountEdit;
-    QLabel* m_amountSuffix;
+    struct RecipientRows;
+    std::unique_ptr<RecipientRows> m_rows;
     QPushButton* m_useAvailableBalanceButton;
     QLabel* m_amountValidationLabel;
     QLabel* m_usdEquivalentLabel;

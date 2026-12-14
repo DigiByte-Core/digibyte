@@ -934,14 +934,18 @@ Files outside the DigiDollar/Oracle directories that contain DD integration code
 ### src/qt/digidollarpositionswidget.cpp/h
 - `DigiDollarPositionsWidget` → displays DDTimeLock positions with lock status and health
 
+### src/digidollar/paymentlink.cpp/h and paymentquery.cpp/h
+- [Payment links](doc/payment-links.md) → exact decimal amounts, URI encoding and parsing for DigiDollar requests
+
 ### src/qt/digidollarsendwidget.cpp/h
-- `DigiDollarSendWidget` → send DD to address with amount validation
+- `DigiDollarSendWidget` → import a DD link, manage recipient rows and sender messages, and confirm one transfer for all recipients
+- [Qt wallet integration](DIGIDOLLAR_WALLET_INTEGRATION.md#qt-gui-integration) → activation, recipient amounts in cents, input selection and submission through `WalletModel`
 
 ### src/qt/digidollarreceivewidget.cpp/h
-- `DigiDollarReceiveWidget` → generate/display DD receive addresses
+- `DigiDollarReceiveWidget` → create, edit and remove saved DD requests, filter history by network and preview the selected request
 
 ### src/qt/digidollarreceiverequest.cpp/h
-- `DigiDollarReceiveRequest` → DD payment request generation
+- `DigiDollarReceiveRequestDialog` → display request details, format the payment link and share the address, link or QR code
 
 ### src/qt/digidollarredeemwidget.cpp/h
 - `DigiDollarRedeemWidget` → redeem DD interface with path selection

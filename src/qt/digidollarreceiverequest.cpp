@@ -12,12 +12,13 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QStandardPaths>
-#include <QUrl>
+#include <QSettings>
+#include <base58.h>
+#include <digidollar/paymentlink.h>
 #include <QFont>
 #include <QPalette>
 #include <QStyle>
@@ -255,7 +256,7 @@ void DigiDollarReceiveRequestDialog::setupUI()
     // Row 8: Buttons (exactly like DGB)
     QHBoxLayout* buttonLayout = new QHBoxLayout();
 
-    m_copyURIButton = new QPushButton(tr("Copy &URI"), this);
+    m_copyURIButton = new QPushButton(tr("Copy Payment &Link"), this);
     m_copyURIButton->setAutoDefault(false);
     connect(m_copyURIButton, &QPushButton::clicked, this, &DigiDollarReceiveRequestDialog::onCopyURIClicked);
 
@@ -268,7 +269,7 @@ void DigiDollarReceiveRequestDialog::setupUI()
     m_verifyButton->setAutoDefault(false);
     m_verifyButton->setVisible(false);
 
-    m_saveQRButton = new QPushButton(tr("&Save Image..."), this);
+    m_saveQRButton = new QPushButton(tr("&Save QR Code…"), this);
     m_saveQRButton->setAutoDefault(false);
     connect(m_saveQRButton, &QPushButton::clicked, this, &DigiDollarReceiveRequestDialog::onSaveQRClicked);
 
@@ -309,7 +310,8 @@ void DigiDollarReceiveRequestDialog::setInfo(const SendCoinsRecipient &info)
     QString uri = formatDDURI(info);
 
     // Set QR code
-    if (m_qrWidget->setQR(uri, info.address)) {
+    m_copyURIButton->setEnabled(!uri.isEmpty());
+    if (m_qrWidget->setQR(uri, info.address, DigiDollar::MAX_PAYMENT_LINK_BYTES)) {
         m_saveQRButton->setEnabled(true);
     } else {
         m_saveQRButton->setEnabled(false);
@@ -396,6 +398,10 @@ void DigiDollarReceiveRequestDialog::updateUriContent()
     if (m_info.address.isEmpty()) return;
 
     const QString uri = formatDDURI(m_info);
+    if (uri.isEmpty()) {
+        m_uriContent->setText(tr("Cannot create this payment link. Check the address, text length and amount (1.00 to 100,000.00 DD or blank)."));
+        return;
+    }
     m_uriContent->setText(QStringLiteral("<a style=\"color: %1;\" href=\"%2\">%3</a>")
                               .arg(linkColor(), GUIUtil::HtmlEscape(uri), GUIUtil::HtmlEscape(uri)));
 }
@@ -403,7 +409,7 @@ void DigiDollarReceiveRequestDialog::updateUriContent()
 void DigiDollarReceiveRequestDialog::onCopyURIClicked()
 {
     QString uri = formatDDURI(m_info);
-    GUIUtil::setClipboard(uri);
+    if (!uri.isEmpty()) GUIUtil::setClipboard(uri);
 }
 
 void DigiDollarReceiveRequestDialog::onCopyAddressClicked()
@@ -418,61 +424,30 @@ void DigiDollarReceiveRequestDialog::onSaveQRClicked()
 
     QString fileName = QFileDialog::getSaveFileName(this, tr("Save QR Code"),
                                                     defaultFileName, tr("PNG Image (*.png)"));
-    if (fileName.isEmpty()) {
-        return;
-    }
-
-    QString error;
-    if (!saveQRImageToFile(fileName, error)) {
-        QMessageBox::critical(this, tr("QR Code Save Failed"), error);
-    }
-}
-
-bool DigiDollarReceiveRequestDialog::saveQRImageToFile(const QString& fileName, QString& error) const
-{
-    error.clear();
-    QImage qrImage = m_qrWidget->exportImage();
-    if (!qrImage.save(fileName, "PNG")) {
-        error = tr("Failed to save QR code to:\n%1").arg(fileName);
-        return false;
-    }
-    return true;
-}
-
-QString DigiDollarReceiveRequestDialog::saveQRImageForTesting(const QString& fileName) const
-{
-    QString error;
-    saveQRImageToFile(fileName, error);
-    return error;
+    m_qrWidget->saveImageToFile(fileName);
 }
 
 QString DigiDollarReceiveRequestDialog::formatDDAmount(CAmount amount) const
 {
-    // Amount is stored in cents for DD (100 cents = 1 DD)
-    double ddAmount = amount / 100.0;
-    return QString::number(ddAmount, 'f', 2) + " $DD";
+    if (QSettings().value("DigiDollar/DisplayCents", false).toBool()) {
+        return tr("%1 DD cents").arg(amount);
+    }
+    return QString::fromStdString(DigiDollar::FormatDDAmountDollars(amount)) + " $DD";
 }
 
 QString DigiDollarReceiveRequestDialog::formatDDURI(const SendCoinsRecipient &info) const
 {
-    QString uri = "digidollar:" + info.address;
-    QStringList params;
+    return paymentLink(info, m_model != nullptr);
+}
 
-    if (!info.label.isEmpty()) {
-        params << "label=" + QString(QUrl::toPercentEncoding(info.label));
-    }
-    if (info.amount > 0) {
-        // Amount in DD (cents / 100)
-        double ddAmount = info.amount / 100.0;
-        params << "amount=" + QString::number(ddAmount, 'f', 8);
-    }
-    if (!info.message.isEmpty()) {
-        params << "message=" + QString(QUrl::toPercentEncoding(info.message));
-    }
-
-    if (!params.isEmpty()) {
-        uri += "?" + params.join("&");
-    }
-
-    return uri;
+QString DigiDollarReceiveRequestDialog::paymentLink(const SendCoinsRecipient& info, bool check_network)
+{
+    DigiDollar::PaymentLink link;
+    link.address = info.address.toStdString();
+    if (check_network && !CDigiDollarAddress::IsValidDigiDollarAddressForCurrentNetwork(link.address)) return {};
+    if (info.amount != 0) link.amount_cents = info.amount;
+    link.label = info.label.toStdString();
+    link.message = info.message.toStdString();
+    const auto uri = DigiDollar::FormatPaymentLink(link);
+    return uri ? QString::fromStdString(*uri) : QString{};
 }

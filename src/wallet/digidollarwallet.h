@@ -15,6 +15,7 @@
 #include <base58.h>
 
 #include <array>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -787,7 +788,8 @@ public:
                                 std::string& txid, std::string& error,
                                 CAmount* dd_change_out = nullptr,
                                 const std::vector<COutPoint>* preset_dd_inputs = nullptr,
-                                const std::string& comment = "");
+                                const std::string& comment = "",
+                                std::optional<CAmount> max_fee = std::nullopt);
 
     bool TransferDigiDollar(const CDigiDollarAddress& to, CAmount amount,
                             std::string& txid, std::string& error,
@@ -1064,6 +1066,11 @@ public:
     bool SelectDDCoins(const CAmount& target_amount, std::vector<COutPoint>& selected_utxos, CAmount& selected_total, std::vector<CAmount>* amounts = nullptr, std::string* error = nullptr) const;
     bool SelectDDCoins(const CAmount& target_amount, const std::vector<COutPoint>& preset_inputs, std::vector<COutPoint>& selected_utxos, CAmount& selected_total, std::vector<CAmount>* amounts = nullptr, std::string* error = nullptr) const;
     bool PlanDigiDollarTransfer(const std::vector<std::pair<CDigiDollarAddress, CAmount>>& recipients, DDTransferPlan& plan, std::string& error, const std::vector<COutPoint>* preset_dd_inputs = nullptr) const;
+    /** Select both DD and DGB inputs without reserving change or signing. */
+    bool PlanFundedDigiDollarTransfer(const std::vector<std::pair<CDigiDollarAddress, CAmount>>& recipients,
+                                     DDTransferPlan& plan, std::string& error,
+                                     const std::vector<COutPoint>* preset_dd_inputs = nullptr,
+                                     DigiDollar::TxBuilderTransferParams* funded_params = nullptr) const;
     bool SelectFeeCoins(const CAmount& fee_amount, std::vector<COutPoint>& selected_utxos, CAmount& selected_total, std::vector<CAmount>* selected_amounts = nullptr, const std::vector<COutPoint>* exclude_utxos = nullptr) const;
     CAmount CalculateTransactionFee(const CMutableTransaction& tx) const;
 

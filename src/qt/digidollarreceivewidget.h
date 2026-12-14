@@ -15,7 +15,8 @@ class QRImageWidget;
 class RecentRequestEntry;
 
 QT_BEGIN_NAMESPACE
-class QDateTime;
+class QComboBox;
+class QShowEvent;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -69,12 +70,6 @@ private Q_SLOTS:
     void onSaveQRClicked();
     /** Clear all input fields */
     void onClearClicked();
-    /** Label field changed */
-    void onLabelChanged();
-    /** Amount field changed */
-    void onAmountChanged();
-    /** Message field changed */
-    void onMessageChanged();
     /** Recent request row selected */
     void onRecentRequestSelected();
     /** Remove selected request */
@@ -106,23 +101,19 @@ private:
     void setupQRSection();
     void setupRecentRequestsSection();
     void connectSignals();
-    void updateQRCode();
+    void showEvent(QShowEvent* event) override;
+    bool displayCents() const;
+    void changeAmountUnit(int index);
     void clearFields();
     void generateNewAddress();
     void populateRecentRequests();
-    void addRequestToTable(const QDateTime& date, const QString& label,
-                          const QString& amount, const QString& address, qint64 id = 0);
-
-    QString formatDDAmount(double amount) const;
-    QString formatDDURI(const QString& address, const QString& label = QString(),
-                       const QString& amount = QString(), const QString& message = QString()) const;
+    void addRequestToTable(const RecentRequestEntry& entry);
+    void selectRequest(const QString& address, int64_t id);
+    void showRequest(int row);
     int selectedRow() const;
     bool getSelectedRequest(RecentRequestEntry& entry) const;
-    bool findDigiDollarRequest(const QString& address, RecentRequestEntry& entry) const;
-    bool updateDigiDollarRequest(const RecentRequestEntry& entry);
-    bool removeDigiDollarRequest(const QString& address);
+    bool requestFromRow(int row, RecentRequestEntry& entry) const;
     bool editDigiDollarRequest(int row);
-    SendCoinsRecipient recipientFromRow(int row) const;
     QString addressFromRow(int row) const;
 
     // UI components
@@ -136,6 +127,7 @@ private:
     QLineEdit* m_labelEdit;
     QLabel* m_amountLabel;
     QLineEdit* m_amountEdit;
+    QComboBox* m_amountUnit;
     QLabel* m_messageLabel;
     QLineEdit* m_messageEdit;
     QPushButton* m_generateButton;
@@ -147,10 +139,10 @@ private:
     QLabel* m_emptyStateLabel;
     QLabel* m_qrTitle;
     QRImageWidget* m_qrImage;
-    QLabel* m_addressLabel;
     QLineEdit* m_addressEdit;
-    QHBoxLayout* m_qrButtonLayout;
+    QGridLayout* m_qrButtonLayout;
     QPushButton* m_copyAddressButton;
+    QPushButton* m_copyLinkButton;
     QPushButton* m_copyQRButton;
     QPushButton* m_saveQRButton;
 
@@ -168,12 +160,6 @@ private:
     // Models
     WalletModel* m_walletModel;
     ClientModel* m_clientModel;
-
-    // Current request data
-    QString m_currentAddress;
-    QString m_currentLabel;
-    QString m_currentAmount;
-    QString m_currentMessage;
 };
 
 #endif // DIGIBYTE_QT_DIGIDOLLARRECEIVEWIDGET_H

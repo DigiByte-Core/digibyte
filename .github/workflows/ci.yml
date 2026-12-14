@@ -31,14 +31,16 @@ env:
 
 jobs:
   macos-native-arm64:
-    name: 'macOS 14 native, ARM64, Qt GUI, with depends, unit tests, functional tests'
-    # Use latest M1 runner
-    runs-on: macos-14
+    name: 'macOS 15 native, ARM64, Qt GUI, with depends, unit tests, functional tests'
+    runs-on: macos-15
+    env:
+      # Qt 5.15.10 bundles libpng that still includes <fp.h>.
+      DEVELOPER_DIR: /Applications/Xcode_16.2.app/Contents/Developer
 
     # No need to run on the read-only mirror, unless it is a PR.
     if: github.repository != 'digibyte-core/gui' || github.event_name == 'pull_request'
 
-    timeout-minutes: 120
+    timeout-minutes: 180
 
     steps:
       - name: Checkout
@@ -50,7 +52,7 @@ jobs:
 
       - name: Cache Homebrew
         id: brew-cache
-        uses: actions/cache@v3
+        uses: actions/cache/restore@v3
         with:
           path: |
             ~/Library/Caches/Homebrew
@@ -158,7 +160,7 @@ jobs:
 
       - name: Save Homebrew cache
         uses: actions/cache/save@v3
-        if: steps.brew-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && steps.brew-cache.outputs.cache-hit != 'true'
         with:
           path: |
             ~/Library/Caches/Homebrew

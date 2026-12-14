@@ -7,6 +7,7 @@
 #endif
 
 #include <qt/walletmodel.h>
+#include <digidollar/amount.h>
 #include <digidollar/digidollar.h>
 
 #include <qt/addresstablemodel.h>
@@ -43,13 +44,16 @@
 #include <logging.h> // for LogPrintf
 #include <digidollar/txbuilder.h> // for MintTxBuilder
 #include <oracle/mock_oracle.h> // for MockOracleManager
+#include <QSet>
 #include <QUrl> // for QUrl::toPercentEncoding
 #include <kernel/chainparams.h> // for CChainParams
 
 #include <stdint.h>
 #include <algorithm>
 #include <functional>
+#include <limits>
 #include <optional>
+#include <set>
 
 #include <QDebug>
 #include <QMessageBox>
@@ -189,8 +193,7 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
         return OK;
     }
 
-    QSet<QString> setAddress; // Used to detect duplicates
-    int nAddresses = 0;
+    std::set<CTxDestination> destinations;
 
     // Pre-check input data for validity
     for (const SendCoinsRecipient &rcp : recipients)
@@ -198,7 +201,8 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
         if (rcp.fSubtractFeeFromAmount)
             fSubtractFeeFromAmount = true;
         {   // User-entered digibyte address / amount:
-            if(!validateAddress(rcp.address))
+            const CRecipient recipient{DecodeDestination(rcp.address.toStdString()), rcp.amount, rcp.fSubtractFeeFromAmount};
+            if (!IsValidDestination(recipient.dest))
             {
                 return InvalidAddress;
             }
@@ -206,16 +210,13 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
             {
                 return InvalidAmount;
             }
-            setAddress.insert(rcp.address);
-            ++nAddresses;
-
-            CRecipient recipient{DecodeDestination(rcp.address.toStdString()), rcp.amount, rcp.fSubtractFeeFromAmount};
+            destinations.insert(recipient.dest);
             vecSend.push_back(recipient);
 
             total += rcp.amount;
         }
     }
-    if(setAddress.size() != nAddresses)
+    if (destinations.size() != vecSend.size())
     {
         return DuplicateAddress;
     }
@@ -267,7 +268,7 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
     return SendCoinsReturn(OK);
 }
 
-void WalletModel::sendCoins(WalletModelTransaction& transaction)
+void WalletModel::sendCoins(WalletModelTransaction& transaction, const QString& local_note)
 {
     QByteArray transaction_array; /* store serialized transaction */
 
@@ -280,7 +281,9 @@ void WalletModel::sendCoins(WalletModelTransaction& transaction)
         }
 
         auto& newTx = transaction.getWtx();
-        wallet().commitTransaction(newTx, /*value_map=*/{}, std::move(vOrderForm));
+        interfaces::WalletValueMap metadata;
+        if (!local_note.isEmpty()) metadata.emplace("comment", local_note.toStdString());
+        wallet().commitTransaction(newTx, std::move(metadata), std::move(vOrderForm));
 
         CDataStream ssTx(SER_NETWORK, PROTOCOL_VERSION);
         ssTx << *newTx;
@@ -651,19 +654,57 @@ CAmount WalletModel::getAvailableBalance(const CCoinControl* control)
     return wallet().getAvailableBalance(*control);
 }
 
-// DigiDollar method implementations
+namespace {
+using DDOutputs = std::vector<std::pair<CDigiDollarAddress, CAmount>>;
+
+WalletModel::DigiDollarSendResult PrepareDDOutputs(const WalletModel::DigiDollarRecipients& recipients,
+                                                  DDOutputs& outputs, CAmount& total)
+{
+    if (recipients.isEmpty()) return {WalletModel::InvalidAddress, {}, WalletModel::tr("No recipients specified.")};
+    QSet<QString> seen;
+    total = 0;
+    for (const auto& [address, cents] : recipients) {
+        if (!CDigiDollarAddress::IsValidDigiDollarAddressForCurrentNetwork(address.toStdString())) {
+            return {WalletModel::InvalidAddress, {}, WalletModel::tr("Invalid DigiDollar address for this network.")};
+        }
+        if (seen.contains(address)) {
+            return {WalletModel::DuplicateAddress, {}, WalletModel::tr("Each DigiDollar address may appear only once.")};
+        }
+        seen.insert(address);
+        if (cents < Params().GetDigiDollarParams().minOutputAmount || cents > DigiDollar::MAX_DD_RPC_AMOUNT_CENTS ||
+            total > std::numeric_limits<CAmount>::max() - cents) {
+            return {WalletModel::InvalidAmount, {}, WalletModel::tr("Invalid DigiDollar amount.")};
+        }
+        total += cents;
+        outputs.emplace_back(CDigiDollarAddress(address.toStdString()), cents);
+    }
+    return {};
+}
+} // namespace
+
 QString WalletModel::getDigiDollarTransferError(const QString& address, CAmount amount,
                                                const std::vector<COutPoint>* preset_dd_inputs) const
+{
+    CAmount fee{0};
+    return planDigiDollarPayment({{address, amount}}, fee, preset_dd_inputs);
+}
+
+QString WalletModel::planDigiDollarPayment(const DigiDollarRecipients& recipients, CAmount& estimated_fee,
+                                          const std::vector<COutPoint>* preset_dd_inputs) const
 {
     DigiDollarWallet* dd_wallet = getDigiDollarWallet();
     if (!dd_wallet) return tr("DigiDollar wallet not initialized");
     try {
+        DDOutputs outputs;
+        CAmount total{0};
+        const auto check = PrepareDDOutputs(recipients, outputs, total);
+        if (check.status != OK) return check.reasonFailed;
         DDTransferPlan plan;
         std::string error;
-        if (!dd_wallet->PlanDigiDollarTransfer({{CDigiDollarAddress(address.toStdString()), amount}},
-                                             plan, error, preset_dd_inputs)) {
-            return QString::fromStdString(error);
+        if (!dd_wallet->PlanFundedDigiDollarTransfer(outputs, plan, error, preset_dd_inputs)) {
+            return error.empty() ? tr("Could not prepare DigiDollar payment.") : QString::fromStdString(error);
         }
+        estimated_fee = plan.estimated_fee;
         return {};
     } catch (const std::exception& e) {
         return QString::fromStdString(e.what());
@@ -673,11 +714,13 @@ QString WalletModel::getDigiDollarTransferError(const QString& address, CAmount 
 WalletModel::DigiDollarSendResult WalletModel::sendDigiDollar(const QString& address, CAmount amount, const QString& comment,
                                                               const std::vector<COutPoint>* preset_dd_inputs)
 {
-    // Validate address format first
-    if (!validateDigiDollarAddress(address)) {
-        return DigiDollarSendResult(InvalidAddress, "", "Invalid DigiDollar address format");
-    }
+    return sendDigiDollarPayment({{address, amount}}, comment, preset_dd_inputs);
+}
 
+WalletModel::DigiDollarSendResult WalletModel::sendDigiDollarPayment(const DigiDollarRecipients& recipients, const QString& comment,
+                                                                    const std::vector<COutPoint>* preset_dd_inputs,
+                                                                    std::optional<CAmount> max_fee)
+{
     if (m_wallet->privateKeysDisabled()) {
         return DigiDollarSendResult(TransactionCreationFailed, "", "Private keys are disabled for this wallet");
     }
@@ -687,21 +730,15 @@ WalletModel::DigiDollarSendResult WalletModel::sendDigiDollar(const QString& add
         return DigiDollarSendResult(TransactionCreationFailed, "", "Wallet is locked. Please unlock to send DigiDollar.");
     }
 
-    // Check if amount is positive
-    if (amount <= 0) {
-        return DigiDollarSendResult(InvalidAmount, "", "Send amount must be positive");
-    }
-
-    // Check if we have sufficient DigiDollar balance
-    CAmount currentBalance = getDigiDollarBalance();
-    if (amount > currentBalance) {
-        return DigiDollarSendResult(AmountExceedsBalance, "",
-            QString("Insufficient DigiDollar balance. Available: %1, Requested: %2")
-                .arg(QString::number(currentBalance / 100.0, 'f', 2))
-                .arg(QString::number(amount / 100.0, 'f', 2)));
-    }
-
     try {
+        DDOutputs outputs;
+        CAmount total{0};
+        const auto check = PrepareDDOutputs(recipients, outputs, total);
+        if (check.status != OK) return check;
+        if (total > getDigiDollarBalance()) {
+            return {AmountExceedsBalance, {}, tr("Insufficient DigiDollar balance.")};
+        }
+
         // Get DigiDollar wallet instance from wallet interface
         DigiDollarWallet* ddWallet = m_wallet->getDigiDollarWallet();
         if (!ddWallet) {
@@ -709,24 +746,12 @@ WalletModel::DigiDollarSendResult WalletModel::sendDigiDollar(const QString& add
             return DigiDollarSendResult(TransactionCreationFailed, "", "DigiDollar wallet not initialized");
         }
 
-        // Create DigiDollar address object
-        CDigiDollarAddress recipientAddr(address.toStdString());
-
-        // Call backend to create and send transaction
+        // A single atomic transfer, including the ordinary one-recipient case.
         std::string txid;
         std::string error;
-        bool success = ddWallet->TransferDigiDollar(recipientAddr, amount, txid, error,
-                                                    nullptr, preset_dd_inputs, comment.toStdString());
-
-        if (!success) {
-            // Transaction creation or sending failed
-            LogPrintf("DigiDollar Qt: Send failed - %s\n", error);
+        if (!ddWallet->TransferDigiDollarMany(outputs, txid, error, nullptr, preset_dd_inputs, comment.toStdString(), max_fee)) {
             return DigiDollarSendResult(TransactionCreationFailed, "", QString::fromStdString(error));
         }
-
-        // Transaction successfully created and broadcast
-        LogPrint(BCLog::DIGIDOLLAR, "DigiDollar Qt: Send successful - %d cents to %s, txid: %s\n",
-                  amount, address.toStdString(), txid);
 
         // PHASE 7.4-7.6: Emit signals for UI updates
         // Force balance refresh to update all widgets

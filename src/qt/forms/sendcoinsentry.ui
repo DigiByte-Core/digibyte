@@ -80,7 +80,7 @@
      <item>
       <widget class="QToolButton" name="pasteButton">
        <property name="toolTip">
-        <string>Paste address from clipboard</string>
+        <string>Paste address or payment link</string>
        </property>
        <property name="text">
         <string/>

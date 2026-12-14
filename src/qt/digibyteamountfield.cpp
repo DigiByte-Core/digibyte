@@ -221,6 +221,8 @@ DigiByteAmountField::DigiByteAmountField(QWidget* parent)
 {
     amount = new AmountSpinBox(this);
     amount->setLocale(QLocale::c());
+    // Scrolling over the field must not focus it and change a payment.
+    amount->setFocusPolicy(Qt::StrongFocus);
     amount->installEventFilter(this);
     amount->setMaximumWidth(240);
 
@@ -281,6 +283,10 @@ void DigiByteAmountField::setValid(bool valid)
 
 bool DigiByteAmountField::eventFilter(QObject *object, QEvent *event)
 {
+    if (event->type() == QEvent::Wheel && !amount->hasFocus()) {
+        event->ignore();
+        return true;
+    }
     if (event->type() == QEvent::FocusIn)
     {
         // Clear invalid flag on focus

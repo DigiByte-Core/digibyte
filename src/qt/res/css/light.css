@@ -4888,6 +4888,7 @@ DigiDollarReceiveWidget QPushButton#generateButton:pressed {
 /* Secondary buttons use the DigiDollar green. */
 DigiDollarReceiveWidget QPushButton#clearButton,
 DigiDollarReceiveWidget QPushButton#copyAddressButton,
+DigiDollarReceiveWidget QPushButton#copyLinkButton,
 DigiDollarReceiveWidget QPushButton#copyQRButton,
 DigiDollarReceiveWidget QPushButton#saveQRButton,
 DigiDollarReceiveWidget QPushButton#showRequestButton,
@@ -4903,6 +4904,7 @@ DigiDollarReceiveWidget QPushButton#removeRequestButton {
 
 DigiDollarReceiveWidget QPushButton#clearButton:hover,
 DigiDollarReceiveWidget QPushButton#copyAddressButton:hover,
+DigiDollarReceiveWidget QPushButton#copyLinkButton:hover,
 DigiDollarReceiveWidget QPushButton#copyQRButton:hover,
 DigiDollarReceiveWidget QPushButton#saveQRButton:hover,
 DigiDollarReceiveWidget QPushButton#showRequestButton:hover,
@@ -4913,6 +4915,7 @@ DigiDollarReceiveWidget QPushButton#removeRequestButton:hover {
 
 DigiDollarReceiveWidget QPushButton#clearButton:pressed,
 DigiDollarReceiveWidget QPushButton#copyAddressButton:pressed,
+DigiDollarReceiveWidget QPushButton#copyLinkButton:pressed,
 DigiDollarReceiveWidget QPushButton#copyQRButton:pressed,
 DigiDollarReceiveWidget QPushButton#saveQRButton:pressed,
 DigiDollarReceiveWidget QPushButton#showRequestButton:pressed,
@@ -5023,6 +5026,8 @@ DigiDollarSendWidget QLabel#addressValidationLabel {
 }
 
 /* Input fields - white background with DigiDollar green border like SendCoinsDialog */
+DigiDollarSendWidget .QLineEdit#ddRecipientAddress,
+DigiDollarSendWidget .QLineEdit#ddRecipientAmount,
 DigiDollarSendWidget .QLineEdit#addressEdit,
 DigiDollarSendWidget .QLineEdit#amountEdit {
     background-color: #ffffff;
@@ -5063,12 +5068,18 @@ DigiDollarSendWidget QPushButton#sendButton:pressed {
     border: 1px solid #0e5a30;
 }
 
+DigiDollarSendWidget QPushButton#ddAddRecipient:disabled,
+DigiDollarSendWidget QPushButton#ddRemoveRecipient:disabled,
+DigiDollarSendWidget QWidget#senderMessageRow > QPushButton:disabled,
 DigiDollarSendWidget QPushButton#sendButton:disabled {
-    background-color: #cccccc;
-    color: #888888 !important;
+    background-color: #d7f0e0;
+    color: #386146 !important;
 }
 
-/* Clear button - DigiDollar green like SendCoinsDialog */
+/* Clear and recipient actions */
+DigiDollarSendWidget QPushButton#ddAddRecipient,
+DigiDollarSendWidget QPushButton#ddRemoveRecipient,
+DigiDollarSendWidget QWidget#senderMessageRow > QPushButton,
 DigiDollarSendWidget QPushButton#clearButton {
     background-color: #147a42;
     color: #ffffff !important;
@@ -5080,11 +5091,17 @@ DigiDollarSendWidget QPushButton#clearButton {
     min-height: 28px;
 }
 
+DigiDollarSendWidget QPushButton#ddAddRecipient:hover,
+DigiDollarSendWidget QPushButton#ddRemoveRecipient:hover,
+DigiDollarSendWidget QWidget#senderMessageRow > QPushButton:hover,
 DigiDollarSendWidget QPushButton#clearButton:hover {
     background-color: #198e4e;
     color: #ffffff !important;
 }
 
+DigiDollarSendWidget QPushButton#ddAddRecipient:pressed,
+DigiDollarSendWidget QPushButton#ddRemoveRecipient:pressed,
+DigiDollarSendWidget QWidget#senderMessageRow > QPushButton:pressed,
 DigiDollarSendWidget QPushButton#clearButton:pressed {
     background-color: #0e5a30;
     border: 1px solid #0e5a30;
@@ -5689,6 +5706,8 @@ DigiDollarTransactionsWidget QHeaderView::section:hover {
 }
 
 /* Filter controls styling */
+DigiDollarSendWidget QComboBox#ddSendUnit,
+DigiDollarReceiveWidget QComboBox#ddReceiveUnit,
 DigiDollarTransactionsWidget .QComboBox {
     background-color: #ffffff;
     color: #123f2b;
@@ -5697,8 +5716,15 @@ DigiDollarTransactionsWidget .QComboBox {
     padding: 6px 10px;
 }
 
+DigiDollarSendWidget QComboBox#ddSendUnit:hover,
+DigiDollarReceiveWidget QComboBox#ddReceiveUnit:hover,
 DigiDollarTransactionsWidget .QComboBox:hover {
     border-color: #147a42;
+}
+
+DigiDollarSendWidget QComboBox#ddSendUnit::drop-down,
+DigiDollarReceiveWidget QComboBox#ddReceiveUnit::drop-down {
+    border: native;
 }
 
 DigiDollarTransactionsWidget .QComboBox::drop-down {
@@ -5715,6 +5741,8 @@ DigiDollarTransactionsWidget .QComboBox::down-arrow {
 }
 
 /* ComboBox dropdown list styling (Light Theme) */
+DigiDollarSendWidget QComboBox#ddSendUnit QAbstractItemView,
+DigiDollarReceiveWidget QComboBox#ddReceiveUnit QAbstractItemView,
 DigiDollarTransactionsWidget .QComboBox QAbstractItemView {
     background-color: #ffffff;
     color: #123f2b;
@@ -5723,17 +5751,23 @@ DigiDollarTransactionsWidget .QComboBox QAbstractItemView {
     border: 1px solid #9bd5b3;
 }
 
+DigiDollarSendWidget QComboBox#ddSendUnit QAbstractItemView::item,
+DigiDollarReceiveWidget QComboBox#ddReceiveUnit QAbstractItemView::item,
 DigiDollarTransactionsWidget .QComboBox QAbstractItemView::item {
     color: #123f2b;
     background-color: #ffffff;
     padding: 8px;
 }
 
+DigiDollarSendWidget QComboBox#ddSendUnit QAbstractItemView::item:selected,
+DigiDollarReceiveWidget QComboBox#ddReceiveUnit QAbstractItemView::item:selected,
 DigiDollarTransactionsWidget .QComboBox QAbstractItemView::item:selected {
     background-color: #147a42;
     color: #ffffff;
 }
 
+DigiDollarSendWidget QComboBox#ddSendUnit QAbstractItemView::item:hover,
+DigiDollarReceiveWidget QComboBox#ddReceiveUnit QAbstractItemView::item:hover,
 DigiDollarTransactionsWidget .QComboBox QAbstractItemView::item:hover {
     background-color: #147a42;
     color: #ffffff;
@@ -6050,6 +6084,8 @@ QTabWidget#digiDollarSubTabs QTabBar::tab:hover:!selected {
 DigiDollarOverviewWidget,
 DigiDollarReceiveWidget,
 DigiDollarSendWidget,
+DigiDollarSendWidget QScrollArea#ddSendScroll,
+DigiDollarSendWidget QWidget#ddSendContents,
 DigiDollarMintWidget,
 DigiDollarRedeemWidget,
 DigiDollarPositionsWidget,
@@ -6075,6 +6111,7 @@ DigiDollarReceiveWidget QFrame#generateFrame,
 DigiDollarReceiveWidget QFrame#qrFrame,
 DigiDollarReceiveWidget QFrame#requestsFrame,
 DigiDollarSendWidget QFrame#coinControlFrame,
+DigiDollarSendWidget QFrame#ddRecipient,
 DigiDollarSendWidget QFrame#noteFrame,
 DigiDollarRedeemWidget QFrame#coinControlFrame,
 DigiDollarSendWidget QFrame#addressFrame,
@@ -6171,6 +6208,7 @@ DigiDollarTransactionsWidget QHeaderView::section {
 DigiDollarReceiveWidget QPushButton#generateButton,
 DigiDollarReceiveWidget QPushButton#clearButton,
 DigiDollarReceiveWidget QPushButton#copyAddressButton,
+DigiDollarReceiveWidget QPushButton#copyLinkButton,
 DigiDollarReceiveWidget QPushButton#copyQRButton,
 DigiDollarReceiveWidget QPushButton#saveQRButton,
 DigiDollarReceiveWidget QPushButton#showRequestButton,
@@ -6194,6 +6232,7 @@ DigiDollarTransactionsWidget QPushButton {
 DigiDollarReceiveWidget QPushButton#generateButton:hover,
 DigiDollarReceiveWidget QPushButton#clearButton:hover,
 DigiDollarReceiveWidget QPushButton#copyAddressButton:hover,
+DigiDollarReceiveWidget QPushButton#copyLinkButton:hover,
 DigiDollarReceiveWidget QPushButton#copyQRButton:hover,
 DigiDollarReceiveWidget QPushButton#saveQRButton:hover,
 DigiDollarReceiveWidget QPushButton#showRequestButton:hover,
@@ -6285,6 +6324,9 @@ DigiDollarMintWidget .QComboBox#lockTierCombo:focus,
 DigiDollarMintWidget .QComboBox#lockTierCombo:hover,
 DigiDollarRedeemWidget .QLineEdit#positionIdEdit:focus,
 DigiDollarRedeemWidget .QLineEdit#amountEdit:focus,
+DigiDollarSendWidget .QLineEdit#ddRecipientAddress:focus,
+DigiDollarSendWidget .QLineEdit#ddRecipientAmount:focus,
+DigiDollarSendWidget .QLineEdit#senderMessage:focus,
 DigiDollarSendWidget .QLineEdit#addressEdit:focus,
 DigiDollarSendWidget .QLineEdit#amountEdit:focus,
 DigiDollarReceiveWidget .QLineEdit:focus,
@@ -6312,6 +6354,7 @@ DigiDollarOverviewWidget .QFrame#transactionsFrame .QLabel#recentTxAmountLabel[a
     color: #b42318;
 }
 
+DigiDollarSendWidget .QLineEdit#senderMessage,
 DigiDollarSendWidget .QLineEdit#noteEdit {
     background-color: #ffffff;
     color: #123f2b;

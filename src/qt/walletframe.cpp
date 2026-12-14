@@ -133,6 +133,12 @@ void WalletFrame::removeAllWallets()
     }
 }
 
+bool WalletFrame::handleDigiDollarInvoice(const QString& uri)
+{
+    WalletView* view = currentWalletView();
+    return view && view->handleDigiDollarInvoice(uri);
+}
+
 bool WalletFrame::handlePaymentRequest(const SendCoinsRecipient &recipient)
 {
     WalletView *walletView = currentWalletView();

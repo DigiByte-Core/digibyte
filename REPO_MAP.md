@@ -1441,13 +1441,16 @@ The Qt GUI provides the graphical interface for DigiByte Core. Key non-DigiDolla
 - `digibytestrings.cpp` → translation strings registered with Qt's translation system
 - `walletmodel.cpp` → bridges CWallet to Qt model for display/interaction
 - `clientmodel.cpp` → bridges node state (peers, blocks, sync progress) to Qt model
-- `sendcoinsdialog.cpp` → send coins dialog with address, amount, fee controls
-- `receivecoinsdialog.cpp` → generate receive addresses with QR codes
+- `sendcoinsdialog.cpp` and `sendcoinsentry.cpp` → DGB recipient rows, link replacement prompts, fee controls, sender messages and transaction notes
+- `receivecoinsdialog.cpp` and `receiverequestdialog.cpp` → DGB request creation, selection, editing and sharing by address, link or QR code
+- `recentrequeststablemodel.cpp` → DGB request history and shared storage helpers for DGB and DD requests
 - `transactiontablemodel.cpp` → displays transaction history in table view
 - `overviewpage.cpp` → main wallet overview (balances, recent transactions)
 - `optionsdialog.cpp` → node settings dialog (network, wallet, display)
 - `rpcconsole.cpp` → built-in RPC console and peer info panel
-- `paymentserver.cpp` → BIP 21 URI and payment protocol handler
+- `paymentlink.h` → Qt parsers and clipboard handling for [DigiByte and DigiDollar payment links](doc/payment-links.md)
+- `openuridialog.cpp` and `paymentserver.cpp` → URI entry, desktop events and forwarding to a running instance
+- `walletframe.cpp` and `walletview.cpp` → dispatch payment requests to the selected wallet's DGB or DD form
 - `notificator.cpp` → OS-native desktop notifications
 - `splashscreen.cpp` → startup splash with initialization progress
 - `guiutil.cpp` → shared GUI utility functions (clipboard, file dialogs, formatting)

@@ -269,7 +269,7 @@ Exec=digibyte-qt %u
 Terminal=false
 Type=Application
 Icon=digibyte128
-MimeType=x-scheme-handler/digibyte;
+MimeType=x-scheme-handler/digibyte;x-scheme-handler/digidollar;
 Categories=Office;Finance;
 EOF
 # change touch date when modifying desktop

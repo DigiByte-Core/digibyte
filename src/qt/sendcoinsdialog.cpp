@@ -35,6 +35,7 @@
 #include <memory>
 
 #include <QFontMetrics>
+#include <QLineEdit>
 #include <QScrollBar>
 #include <QSettings>
 #include <QTextDocument>
@@ -72,6 +73,12 @@ SendCoinsDialog::SendCoinsDialog(const PlatformStyle *_platformStyle, QWidget *p
     platformStyle(_platformStyle)
 {
     ui->setupUi(this);
+    m_local_note = new QLineEdit(this);
+    m_local_note->setObjectName("localNote");
+    m_local_note->setPlaceholderText(tr("Private note for this transaction (saved in this wallet only)"));
+    m_local_note->setToolTip(tr("Saved when this wallet sends the transaction. Excluded from payment links and PSBTs."));
+    m_local_note->setMaxLength(256);
+    ui->verticalLayout->insertWidget(2, m_local_note);
 
     if (!_platformStyle->getImagesOnButtons()) {
         ui->addButton->setIcon(QIcon());
@@ -146,8 +153,20 @@ void SendCoinsDialog::setClientModel(ClientModel *_clientModel)
     }
 }
 
+void SendCoinsDialog::setPrivacy(bool privacy)
+{
+    m_privacy = privacy;
+    m_local_note->setVisible(!privacy);
+    for (int i = 0; i < ui->entries->count(); ++i) {
+        if (auto* entry = qobject_cast<SendCoinsEntry*>(ui->entries->itemAt(i)->widget())) {
+            entry->setPrivacy(privacy);
+        }
+    }
+}
+
 void SendCoinsDialog::setModel(WalletModel *_model)
 {
+    if (model != _model) m_local_note->clear();
     this->model = _model;
 
     if(_model && _model->getOptionsModel())
@@ -555,7 +574,7 @@ void SendCoinsDialog::sendButtonClicked([[maybe_unused]] bool checked)
         // failed, or more signatures are needed.
         if (broadcast) {
             // now send the prepared transaction
-            model->sendCoins(*m_current_transaction);
+            model->sendCoins(*m_current_transaction, m_local_note->text().trimmed());
             Q_EMIT coinsSent(m_current_transaction->getWtx()->GetHash());
             send_failure = false;
         }
@@ -572,6 +591,7 @@ void SendCoinsDialog::sendButtonClicked([[maybe_unused]] bool checked)
 void SendCoinsDialog::clear()
 {
     m_current_transaction.reset();
+    m_local_note->clear();
 
     // Clear coin control settings
     m_coin_control->UnSelectAll();
@@ -603,7 +623,15 @@ SendCoinsEntry *SendCoinsDialog::addEntry()
 {
     SendCoinsEntry *entry = new SendCoinsEntry(platformStyle, this);
     entry->setModel(model);
+    entry->setPrivacy(m_privacy);
     ui->entries->addWidget(entry);
+    // Keep the message actions beside the input even when the amount row overflows.
+    auto* horizontal = ui->scrollArea->horizontalScrollBar();
+    entry->setCompactSenderMessage(horizontal->maximum() > 0);
+    connect(horizontal, &QScrollBar::rangeChanged, entry, [entry](int, int maximum) {
+        entry->setCompactSenderMessage(maximum > 0);
+    });
+    connect(entry, &SendCoinsEntry::paymentLinkPasted, this, &SendCoinsDialog::paymentLinkPasted);
     connect(entry, &SendCoinsEntry::removeEntry, this, &SendCoinsDialog::removeEntry);
     connect(entry, &SendCoinsEntry::useAvailableBalance, this, &SendCoinsDialog::useAvailableBalance);
     connect(entry, &SendCoinsEntry::payAmountChanged, this, &SendCoinsDialog::coinControlUpdateLabels);
@@ -682,36 +710,41 @@ void SendCoinsDialog::setAddress(const QString &address)
     entry->setAddress(address);
 }
 
-void SendCoinsDialog::pasteEntry(const SendCoinsRecipient &rv)
+bool SendCoinsDialog::pasteEntry(const SendCoinsRecipient &rv)
 {
-    if(!fNewRecipientAllowed)
-        return;
-
-    SendCoinsEntry *entry = nullptr;
-    // Replace the first entry if it is still unused
-    if(ui->entries->count() == 1)
-    {
-        SendCoinsEntry *first = qobject_cast<SendCoinsEntry*>(ui->entries->itemAt(0)->widget());
-        if(first->isClear())
-        {
-            entry = first;
+    if (!fNewRecipientAllowed) return false;
+    SendCoinsEntry* entry{nullptr};
+    for (int i = 0; i < ui->entries->count(); ++i) {
+        auto* current = qobject_cast<SendCoinsEntry*>(ui->entries->itemAt(i)->widget());
+        if (!current) continue;
+        if (current->isClear()) {
+            if (!entry) entry = current;
+            continue;
         }
+        const auto existing = current->getValue();
+        // A sole unfinished row would block sending if we appended another one.
+        const bool unfinished = existing.address.isEmpty();
+        if (unfinished) {
+            if (ui->entries->count() != 1) continue;
+        } else if (!(DecodeDestination(existing.address.toStdString()) == DecodeDestination(rv.address.toStdString()))) {
+            continue;
+        }
+        const QString question = unfinished ? tr("Replace the unfinished payment with this payment link?")
+                                            : tr("Replace the existing payment to this address?");
+        if (QMessageBox::question(this, tr("Payment link"), question, QMessageBox::Yes | QMessageBox::Cancel,
+                                  QMessageBox::Cancel) != QMessageBox::Yes) return false;
+        entry = current;
+        break;
     }
-    if(!entry)
-    {
-        entry = addEntry();
-    }
-
+    if (!entry) entry = addEntry();
     entry->setValue(rv);
     updateTabsAndLabels();
+    return true;
 }
 
 bool SendCoinsDialog::handlePaymentRequest(const SendCoinsRecipient &rv)
 {
-    // Just paste the entry, all pre-checks
-    // are done in paymentserver.cpp.
-    pasteEntry(rv);
-    return true;
+    return pasteEntry(rv);
 }
 
 void SendCoinsDialog::setBalance(const interfaces::WalletBalances& balances)

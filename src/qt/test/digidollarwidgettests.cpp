@@ -24,6 +24,9 @@
 #include <qt/clientmodel.h>
 #include <qt/optionsmodel.h>
 #include <qt/platformstyle.h>
+#include <qt/paymentserver.h>
+#include <qt/qrimagewidget.h>
+#include <qt/sendcoinsentry.h>
 #include <qt/recentrequeststablemodel.h>
 #include <qt/walletmodel.h>
 #include <qt/digidollaroverviewwidget.h>
@@ -56,6 +59,8 @@
 #include <optional>
 
 #include <QApplication>
+#include <QClipboard>
+#include <QFileOpenEvent>
 #include <QColor>
 #include <QCoreApplication>
 #include <QDialog>
@@ -67,6 +72,7 @@
 #include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QHelpEvent>
 #include <QImage>
 #include <QLabel>
@@ -87,7 +93,6 @@
 #include <QTextEdit>
 #include <QTemporaryDir>
 #include <QDialogButtonBox>
-#include <QDoubleSpinBox>
 #include <QSignalSpy>
 #include <QStackedWidget>
 #include <QStringList>
@@ -350,12 +355,50 @@ void TestReceiveWidget(interfaces::Node& node, const std::shared_ptr<wallet::CWa
     QVERIFY2(generateButton->styleSheet().contains(QStringLiteral("QPushButton#generateButton:enabled")),
              "Generate button should have an explicit enabled style so it does not look disabled until hover");
 
+    auto* label = receiveWidget.findChild<QLineEdit*>("labelEdit");
+    auto* amount = receiveWidget.findChild<QLineEdit*>("amountEdit");
+    auto* message = receiveWidget.findChild<QLineEdit*>("messageEdit");
+    auto* unit = receiveWidget.findChild<QComboBox*>("ddReceiveUnit");
+    auto* copy = receiveWidget.findChild<QPushButton*>("copyLinkButton");
+    QVERIFY(label && amount && message && unit && copy);
+    unit->setCurrentIndex(0);
+    label->setText("Invoice");
+    amount->setText("123.45");
+    message->setText("Payment #001");
+    unit->setCurrentIndex(1);
+    QCOMPARE(amount->text(), QStringLiteral("12345"));
     QMetaObject::invokeMethod(generateButton, "click", Qt::DirectConnection);
     QCoreApplication::processEvents();
 
+    QVERIFY(label->text().isEmpty());
+    QVERIFY(amount->text().isEmpty());
+    QVERIFY(message->text().isEmpty());
     QVERIFY(qrFrame->isVisibleTo(&receiveWidget));
     QVERIFY(!emptyLabel->isVisibleTo(&receiveWidget));
     QVERIFY(!addressEdit->text().isEmpty());
+
+    auto* requests = receiveWidget.findChild<QTableWidget*>("requestsTable");
+    QVERIFY(requests);
+    QCOMPARE(requests->columnCount(), 5);
+    QCOMPARE(requests->horizontalHeader()->visualIndex(4), 2);
+    QCOMPARE(requests->item(0, 4)->text(), QStringLiteral("Payment #001"));
+    QCOMPARE(requests->item(0, 2)->text(), QStringLiteral("12345 DD cents"));
+    QVERIFY(QMetaObject::invokeMethod(&receiveWidget, "copyAmount", Qt::DirectConnection));
+    QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("12345"));
+    const QString link = "digidollar:" + addressEdit->text() + "?amount=123.45&label=Invoice&message=Payment%20%23001";
+    copy->click();
+    QCOMPARE(QApplication::clipboard()->text(), link);
+    // New input is a draft and must never mutate the selected request, even on a unit change.
+    message->setText("Other invoice");
+    amount->setText("250");
+    unit->setCurrentIndex(0);
+    QCOMPARE(amount->text(), QStringLiteral("2.50"));
+    QCOMPARE(requests->item(0, 2)->text(), QStringLiteral("123.45 $DD"));
+    QVERIFY(QMetaObject::invokeMethod(&receiveWidget, "copyAmount", Qt::DirectConnection));
+    QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("123.45"));
+    copy->click();
+    QCOMPARE(QApplication::clipboard()->text(), link);
+    QApplication::clipboard()->clear();
 
     const QList<QDialog*> requestDialogs = receiveWidget.findChildren<QDialog*>();
     for (QDialog* dialog : requestDialogs) {
@@ -3361,7 +3404,7 @@ void DigiDollarWidgetTests::digiDollarAmountLabelsUseCurrencyPrefix()
     QCOMPARE(redeemable->text(), QStringLiteral("0.00 $DD"));
 
     SendCoinsRecipient recipient;
-    recipient.address = QStringLiteral("RDrequestTestAddress");
+    recipient.address = EncodeDigiDollarAddressForNetwork(CChainParams::DIGIDOLLAR_ADDRESS_REGTEST);
     recipient.amount = 12345;
     DigiDollarReceiveRequestDialog requestDialog;
     requestDialog.setInfo(recipient);
@@ -3594,6 +3637,9 @@ void DigiDollarWidgetTests::digiDollarSectionUsesGreenThemeRules()
             QStringLiteral("QTabWidget#digiDollarSubTabs QTabBar::tab:selected"),
             QStringLiteral("DigiDollarOverviewWidget .QFrame#balanceFrame"),
             QStringLiteral("DigiDollarReceiveWidget QFrame#generateFrame"),
+            QStringLiteral("DigiDollarReceiveWidget QPushButton#copyLinkButton"),
+            QStringLiteral("DigiDollarReceiveWidget QPushButton#copyLinkButton:hover"),
+            QStringLiteral("DigiDollarReceiveWidget QPushButton#copyLinkButton:pressed"),
             QStringLiteral("DigiDollarReceiveWidget QPushButton#editRequestButton"),
             QStringLiteral("DigiDollarSendWidget QFrame#addressFrame"),
             QStringLiteral("DigiDollarSendWidget QPushButton#coinControlButton"),
@@ -4222,35 +4268,35 @@ void DigiDollarWidgetTests::ddReceivePanelFollowsSelectedRow()
     QLineEdit* addressEdit = receive.findChild<QLineEdit*>("addressEdit");
     QVERIFY(addressEdit != nullptr);
 
-    // Seed two distinct DD addresses directly into the table so we can
-    // assert the panel follows selection without depending on address
-    // generation order or wallet state.
-    table->setRowCount(2);
-    const QString addrA = QStringLiteral("dgbt1qfake000000000000000000000000000000000a");
-    const QString addrB = QStringLiteral("dgbt1qfake000000000000000000000000000000000b");
-
-    for (int i = 0; i < 2; ++i) {
-        for (int c = 0; c < 4; ++c) {
-            if (!table->item(i, c)) {
-                table->setItem(i, c, new QTableWidgetItem());
-            }
-        }
-    }
-    table->item(0, 3)->setData(Qt::UserRole, addrA);
-    table->item(0, 3)->setText(addrA);
-    table->item(1, 3)->setData(Qt::UserRole, addrB);
-    table->item(1, 3)->setText(addrB);
+    // Use actual saved rows. Inserting a cell into a sorted QTableWidget can
+    // relocate an incomplete row before the remaining cells have been added.
+    const auto addrA = mini_gui.walletModel->getNewDigiDollarAddress("request A");
+    const auto addrB = mini_gui.walletModel->getNewDigiDollarAddress("request B");
+    QVERIFY(!addrA.isEmpty() && !addrB.isEmpty() && addrA != addrB);
+    auto* requests = mini_gui.walletModel->getRecentRequestsTableModel();
+    QVERIFY(requests);
+    QVERIFY(requests->addNewRequest(SendCoinsRecipient(addrA, "A", 125, "first")) > 0);
+    QVERIFY(requests->addNewRequest(SendCoinsRecipient(addrB, "B", 250, "second")) > 0);
+    receive.updateRecentRequests();
+    QCOMPARE(table->rowCount(), 2);
+    table->sortItems(1, Qt::AscendingOrder);
+    QCOMPARE(table->item(0, 4)->text(), QStringLiteral("first"));
+    QCOMPARE(table->item(1, 4)->text(), QStringLiteral("second"));
 
     // Seed the panel with a "last generated" string that must be replaced
     // on selection, matches the real-world symptom.
     addressEdit->setText(QStringLiteral("last-generated-address"));
 
-    table->selectRow(0);
+    table->setCurrentCell(0, 0, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     QCoreApplication::processEvents();
     QCOMPARE(addressEdit->text(), addrA);
 
-    table->selectRow(1);
+    table->selectionModel()->select(table->model()->index(1, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+    QCOMPARE(table->selectionModel()->selectedRows().size(), 2);
+    QVERIFY(addressEdit->text().isEmpty());
+    table->setCurrentCell(1, 0, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     QCoreApplication::processEvents();
+    QCOMPARE(table->selectionModel()->selectedRows().size(), 1);
     QCOMPARE(addressEdit->text(), addrB);
 }
 
@@ -4458,9 +4504,9 @@ void DigiDollarWidgetTests::ddReceiveEditPersistsAndKeepsDgbSeparated()
         QVERIFY(message != nullptr);
         label->setText(QStringLiteral("edited label"));
         message->setText(QStringLiteral("edited message"));
-        QDoubleSpinBox* amount = dialog->findChild<QDoubleSpinBox*>("ddRequestAmountEdit");
+        QLineEdit* amount = dialog->findChild<QLineEdit*>("ddRequestAmountEdit");
         QVERIFY(amount != nullptr);
-        amount->setValue(45.67);
+        amount->setText(QStringLiteral("45.67"));
         QDialogButtonBox* buttons = dialog->findChild<QDialogButtonBox*>();
         QVERIFY(buttons != nullptr);
         buttons->button(QDialogButtonBox::Ok)->click();
@@ -4497,6 +4543,30 @@ void DigiDollarWidgetTests::ddReceiveEditPersistsAndKeepsDgbSeparated()
     QCOMPARE(reloadedTable->rowCount(), 1);
     QCOMPARE(reloadedTable->item(0, 1)->text(), QStringLiteral("edited label"));
     QCOMPARE(reloadedTable->item(0, 2)->text(), QStringLiteral("45.67 $DD"));
+    QCOMPARE(reloadedTable->item(0, 4)->text(), QStringLiteral("edited message"));
+    QCOMPARE(reloadedTable->item(0, 3)->data(Qt::UserRole + 1).toLongLong(), qint64{edited.id});
+
+    // Two requests can share a destination. Editing one must leave the other untouched.
+    recipient.amount = 12345;
+    const auto second_id = wallet_model->getRecentRequestsTableModel()->addNewRequest(recipient);
+    QVERIFY(second_id > 0 && second_id != edited.id);
+    reloaded.updateRecentRequests();
+    reloadedTable->sortItems(2, Qt::AscendingOrder);
+    QCOMPARE(reloadedTable->rowCount(), 2);
+    QCOMPARE(reloadedTable->item(1, 3)->data(Qt::UserRole + 1).toLongLong(), qint64{second_id});
+    reloadedTable->selectRow(1);
+    QTimer::singleShot(0, &reloaded, [&] {
+        auto* dialog = reloaded.findChild<QDialog*>();
+        QVERIFY(dialog);
+        auto* message = dialog->findChild<QLineEdit*>("ddRequestMessageEdit");
+        QVERIFY(message);
+        message->setText("second request");
+        dialog->accept();
+    });
+    QVERIFY(QMetaObject::invokeMethod(&reloaded, "onEditRequestClicked", Qt::DirectConnection));
+    QCOMPARE(reloadedTable->item(0, 4)->text(), QStringLiteral("edited message"));
+    QCOMPARE(reloadedTable->item(1, 4)->text(), QStringLiteral("second request"));
+    QCOMPARE(CountStoredReceiveRequests(*wallet_model, ddAddress), 2);
 }
 
 void DigiDollarWidgetTests::ddReceiveEditCancelLeavesRequestUnchanged()
@@ -4553,13 +4623,13 @@ void DigiDollarWidgetTests::ddReceiveEditCancelLeavesRequestUnchanged()
         QVERIFY(dialog != nullptr);
         QLineEdit* label = dialog->findChild<QLineEdit*>("ddRequestLabelEdit");
         QLineEdit* message = dialog->findChild<QLineEdit*>("ddRequestMessageEdit");
-        QDoubleSpinBox* amount = dialog->findChild<QDoubleSpinBox*>("ddRequestAmountEdit");
+        QLineEdit* amount = dialog->findChild<QLineEdit*>("ddRequestAmountEdit");
         QVERIFY(label != nullptr);
         QVERIFY(message != nullptr);
         QVERIFY(amount != nullptr);
         label->setText(QStringLiteral("cancel edited label"));
         message->setText(QStringLiteral("cancel edited message"));
-        amount->setValue(12.34);
+        amount->setText(QStringLiteral("12.34"));
         QDialogButtonBox* buttons = dialog->findChild<QDialogButtonBox*>();
         QVERIFY(buttons != nullptr);
         buttons->button(QDialogButtonBox::Cancel)->click();
@@ -4662,6 +4732,26 @@ void DigiDollarWidgetTests::ddReceiveRemovePersistsAndKeepsDgbSeparated()
     QTableWidget* reloadedTable = reloaded.findChild<QTableWidget*>("requestsTable");
     QVERIFY(reloadedTable != nullptr);
     QCOMPARE(reloadedTable->rowCount(), 0);
+
+    // Non-adjacent selection after sorting must not erase the middle request.
+    for (const int amount : {300, 100, 200}) {
+        ddRecipient.amount = amount;
+        QVERIFY(dgb_requests->addNewRequest(ddRecipient) > 0);
+    }
+    reloaded.updateRecentRequests();
+    reloadedTable->sortItems(2, Qt::AscendingOrder);
+    for (const int row : {0, 2}) {
+        reloadedTable->selectionModel()->select(reloadedTable->model()->index(row, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+    }
+    auto* edit = reloaded.findChild<QPushButton*>("editRequestButton");
+    QVERIFY(edit && !edit->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(&reloaded, "onShowRequestClicked", Qt::DirectConnection));
+    QCOMPARE(reloaded.findChildren<DigiDollarReceiveRequestDialog*>().size(), 2);
+    QVERIFY(QMetaObject::invokeMethod(&reloaded, "onRemoveRequestClicked", Qt::DirectConnection));
+    QCOMPARE(CountStoredReceiveRequests(*wallet_model, ddAddress), 1);
+    QCOMPARE(CountStoredReceiveRequests(*wallet_model, dgbAddress), 1);
+    QCOMPARE(reloadedTable->rowCount(), 1);
+    QCOMPARE(reloadedTable->item(0, 2)->data(Qt::UserRole).toLongLong(), qint64{200});
 }
 
 void DigiDollarWidgetTests::ddReceiveRequestDialogFormatsURIAndAmount()
@@ -4674,7 +4764,7 @@ void DigiDollarWidgetTests::ddReceiveRequestDialogFormatsURIAndAmount()
 #endif
 
     SendCoinsRecipient recipient;
-    recipient.address = QStringLiteral("RDrequestTestAddress");
+    recipient.address = EncodeDigiDollarAddressForNetwork(CChainParams::DIGIDOLLAR_ADDRESS_REGTEST);
     recipient.label = QStringLiteral("invoice 42");
     recipient.message = QStringLiteral("DGB-equivalent DD request");
     recipient.amount = 12345;
@@ -4685,7 +4775,7 @@ void DigiDollarWidgetTests::ddReceiveRequestDialogFormatsURIAndAmount()
     QString uri_text;
     QString amount_text;
     for (QLabel* label : dialog.findChildren<QLabel*>()) {
-        if (label->text().contains(QStringLiteral("digidollar:RDrequestTestAddress"))) {
+        if (label->text().contains(QStringLiteral("digidollar:") + recipient.address)) {
             uri_text = label->text();
         }
         if (label->text() == QStringLiteral("123.45 $DD")) {
@@ -4693,15 +4783,132 @@ void DigiDollarWidgetTests::ddReceiveRequestDialogFormatsURIAndAmount()
         }
     }
 
-    QVERIFY2(uri_text.contains(QStringLiteral("digidollar:RDrequestTestAddress?")),
+    QVERIFY2(uri_text.contains(QStringLiteral("digidollar:") + recipient.address + QLatin1Char('?')),
              "DD receive request dialog must use the digidollar URI scheme");
     QVERIFY2(uri_text.contains(QStringLiteral("label=invoice%2042")),
              "DD receive request dialog must percent-encode labels");
-    QVERIFY2(uri_text.contains(QStringLiteral("amount=123.45000000")),
+    QVERIFY2(uri_text.contains(QStringLiteral("amount=123.45&")),
              "DD receive request dialog must encode cents as decimal DD units");
     QVERIFY2(uri_text.contains(QStringLiteral("message=DGB-equivalent%20DD%20request")),
              "DD receive request dialog must percent-encode messages");
     QCOMPARE(amount_text, QStringLiteral("123.45 $DD"));
+}
+
+void DigiDollarWidgetTests::nativePaymentLinks()
+{
+    BasicTestingSetup test{ChainType::REGTEST};
+    const std::unique_ptr<const PlatformStyle> style{PlatformStyle::instantiate("other")};
+    DigiDollarSendWidget form(style.get());
+    QObject window;
+    PaymentServer server(&window, /*startLocalServer=*/false);
+    QSignalSpy invoice_requests(&server, &PaymentServer::receivedDigiDollarInvoice);
+    int dgb_requests{0};
+    connect(&server, &PaymentServer::receivedPaymentRequest, &form, [&](const SendCoinsRecipient& recipient) {
+        ++dgb_requests;
+        QCOMPARE(recipient.amount, CAmount{COIN});
+    });
+
+    const QString address = EncodeDigiDollarAddressForNetwork(CChainParams::DIGIDOLLAR_ADDRESS_REGTEST);
+    const QString link = "digidollar:" + address + "?amount=5.01&label=Rent%20%26%20deposit&message=INV-42";
+    const QString dgb_address = QString::fromStdString(EncodeDestination(PKHash{}));
+    const QString dgb = "digibyte:" + dgb_address + "?amount=1&label=Rent%20for%20Dec%202026&message=INV-43";
+    server.uiReady();
+    QFileOpenEvent file_open{QUrl{link}};
+    QCoreApplication::sendEvent(&window, &file_open);
+    QCOMPARE(invoice_requests.size(), 1);
+    QCOMPARE(invoice_requests.first().first().toString(), link);
+    QCOMPARE(dgb_requests, 0);
+    QVERIFY(form.handleInvoiceLink(link));
+    auto* address_box = form.findChild<QLineEdit*>("addressEdit");
+    auto* amount_box = form.findChild<QLineEdit*>("amountEdit");
+    auto* notice = form.findChild<QLabel*>("invoiceNotice");
+    auto* note = form.findChild<QLineEdit*>("noteEdit");
+    QVERIFY(address_box && amount_box && notice && note);
+    QCOMPARE(address_box->text(), address);
+    QCOMPARE(amount_box->text(), QStringLiteral("5.01"));
+    QVERIFY(!address_box->isReadOnly() && !amount_box->isReadOnly());
+    QVERIFY(notice->text().contains("Rent & deposit"));
+    QVERIFY(notice->text().contains("INV-42"));
+    QVERIFY(note->text().isEmpty());
+    form.setPrivacy(true);
+    QVERIFY(notice->isHidden());
+    form.setPrivacy(false);
+    QVERIFY(!notice->isHidden());
+    server.handleURIOrFile(link + "&amount=100");
+    server.handleURIOrFile(link + "&req-unknown=1");
+    server.handleURIOrFile("digidollar:" + EncodeDigiDollarAddressForNetwork(CChainParams::DIGIDOLLAR_ADDRESS));
+    QCOMPARE(invoice_requests.size(), 1);
+    QCOMPARE(amount_box->text(), QStringLiteral("5.01"));
+    server.handleURIOrFile(dgb + "&amount=2");
+    QCOMPARE(dgb_requests, 0);
+
+    SendCoinsEntry entry(style.get());
+    auto* pay_to = entry.findChild<QLineEdit*>("payTo");
+    QVERIFY(pay_to);
+    connect(&entry, &SendCoinsEntry::paymentLinkPasted, &server, &PaymentServer::handleURIOrFile);
+    connect(&form, &DigiDollarSendWidget::paymentLinkPasted, &server, &PaymentServer::handleURIOrFile);
+    QApplication::clipboard()->setText(link);
+    QTest::keyClick(pay_to, Qt::Key_V, Qt::ControlModifier);
+    QCOMPARE(invoice_requests.size(), 2);
+    QVERIFY(pay_to->text().isEmpty());
+    connect(&server, &PaymentServer::receivedPaymentRequest, &entry, &SendCoinsEntry::setValue);
+    entry.checkSubtractFeeFromAmount();
+    QVERIFY(entry.getValue().fSubtractFeeFromAmount);
+    QApplication::clipboard()->setText(dgb);
+    QVERIFY(QMetaObject::invokeMethod(&form, "onPasteAddressClicked"));
+    QCOMPARE(dgb_requests, 1);
+    const auto payment = entry.getValue();
+    QCOMPARE(payment.address, dgb_address);
+    QCOMPARE(payment.amount, CAmount{COIN});
+    QCOMPARE(payment.label, QStringLiteral("Rent for Dec 2026"));
+    QCOMPARE(payment.message, QStringLiteral("INV-43"));
+    QVERIFY(!payment.fSubtractFeeFromAmount);
+    QCOMPARE(address_box->text(), address);
+    QApplication::clipboard()->setText(address);
+    QVERIFY(QMetaObject::invokeMethod(&form, "onPasteAddressClicked"));
+    QCOMPARE(address_box->text(), address);
+    QApplication::clipboard()->clear();
+
+    // A second link must occupy the empty row, without changing either
+    // the first invoice or the payer's separate notes.
+    auto* unit = form.findChild<QComboBox*>("ddSendUnit");
+    auto* add = form.findChild<QPushButton*>("ddAddRecipient");
+    auto* sender = form.findChild<QLineEdit*>("senderMessage");
+    QVERIFY(unit && add && sender);
+    note->setText("Local only");
+    sender->setText("Manual reply");
+    add->click();
+    CDigiDollarAddress other;
+    QVERIFY(other.SetDigiDollar(CTxDestination{WitnessV1Taproot(XOnlyPubKey{uint256::ONE})},
+                                CChainParams::DIGIDOLLAR_ADDRESS_REGTEST));
+    const auto second = QString::fromStdString(other.ToString());
+    QVERIFY(form.handleInvoiceLink("digidollar:" + second + "?amount=2.09&message=INV-44"));
+    auto* other_address = form.findChild<QLineEdit*>("ddRecipientAddress");
+    auto* other_amount = form.findChild<QLineEdit*>("ddRecipientAmount");
+    auto* other_notice = form.findChild<QLabel*>("ddRecipientInvoice");
+    auto* problem = form.findChild<QLabel*>("ddRecipientProblem");
+    QVERIFY(other_address && other_amount && other_notice && problem);
+    QCOMPARE(other_address->text(), second);
+    QCOMPARE(other_amount->text(), QStringLiteral("2.09"));
+    QVERIFY(other_notice->text().contains("INV-44"));
+    QCOMPARE(address_box->text(), address);
+    QCOMPARE(sender->text(), QStringLiteral("Manual reply"));
+    QCOMPARE(note->text(), QStringLiteral("Local only"));
+    QVERIFY(problem->text().isEmpty());
+    unit->setCurrentIndex(1);
+    QCOMPARE(amount_box->text(), QStringLiteral("501"));
+    QCOMPARE(other_amount->text(), QStringLiteral("209"));
+    unit->setCurrentIndex(0);
+    QCOMPARE(amount_box->text(), QStringLiteral("5.01"));
+    QCOMPARE(other_amount->text(), QStringLiteral("2.09"));
+    form.setPrivacy(true);
+    QVERIFY(sender->parentWidget()->isHidden() && other_notice->isHidden());
+    form.setPrivacy(false);
+    other_address->setText(address);
+    QVERIFY(!problem->text().isEmpty());
+    QVERIFY(other_notice->text().isEmpty());
+    QVERIFY(QMetaObject::invokeMethod(&form, "onClearClicked"));
+    QVERIFY(address_box->text().isEmpty() && note->text().isEmpty() && sender->text().isEmpty());
 }
 
 void DigiDollarWidgetTests::ddReceiveRejectsMalformedRequestAmount()
@@ -4761,15 +4968,28 @@ void DigiDollarWidgetTests::ddReceiveRequestDialogReportsQRSaveFailure()
     recipient.message = QStringLiteral("should report failed save");
     dialog.setInfo(recipient);
 
-    const QString missingDir = QDir::temp().filePath(QStringLiteral("digidollar-missing-qr-save-dir"));
-    QDir(missingDir).removeRecursively();
-    const QString fileName = missingDir + QStringLiteral("/request.png");
-    const QString error = dialog.saveQRImageForTesting(fileName);
-
-    QVERIFY2(!error.isEmpty(), "QR save failure should return an actionable error string");
-    QVERIFY2(error.contains(QStringLiteral("Failed to save QR code"), Qt::CaseInsensitive),
-             qPrintable(error));
-    QVERIFY2(error.contains(fileName), qPrintable(error));
+    auto* qr = dialog.findChild<QRImageWidget*>();
+    QVERIFY(qr);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString fileName = directory.filePath("missing/request.png");
+    QString title, error;
+    QTimer::singleShot(0, qr, [&] {
+        if (auto* warning = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            title = warning->windowTitle();
+            error = warning->text();
+            warning->accept();
+        }
+    });
+    QVERIFY(!qr->saveImageToFile(fileName));
+    QCOMPARE(title, QStringLiteral("QR Code Save Failed"));
+    QVERIFY(error.contains("Failed to save QR code"));
+    QVERIFY(error.contains(fileName));
+#ifdef USE_QRCODE
+    const QString saved = directory.filePath("request.png");
+    QVERIFY(qr->saveImageToFile(saved));
+    QCOMPARE(QImage(saved), qr->exportImage());
+#endif
 }
 
 // Regression test for shenger's Apr 20 RC30 UX report: on Windows dark
@@ -6220,6 +6440,7 @@ void DigiDollarWidgetTests::failedMintsKeepTheirWalletStatus()
         if (QApplication::platformName() != "minimal") {
             action->ensurePolished();
             QVERIFY(action->width() >= action->sizeHint().width());
+            QVERIFY(table->columnWidth(DigiDollarPositionsWidget::COL_ACTIONS) >= action->width());
         }
     }
 
@@ -6377,13 +6598,29 @@ void DigiDollarWidgetTests::digiDollarControlsStayReadableInBothThemes()
         check_headings();
         std::unique_ptr<const PlatformStyle> platform(PlatformStyle::instantiate("other"));
         DigiDollarSendWidget send(platform.get());
+        auto* add = send.findChild<QPushButton*>("ddAddRecipient");
+        auto* contents = send.findChild<QWidget*>("ddSendContents");
+        QVERIFY(add && contents);
+        add->click();
+        QCOMPARE(send.findChildren<QLineEdit*>("senderMessage").size(), 2);
         check(send, theme);
+        QCOMPARE(contents->palette().color(QPalette::Window), send.palette().color(QPalette::Window));
+        const auto* amount_help = send.findChild<QLabel*>("amountValidationLabel");
+        QVERIFY(amount_help);
+        QVERIFY(readable(amount_help->palette().color(QPalette::WindowText),
+                         amount_help->parentWidget()->palette().color(QPalette::Window)));
+        for (const auto* action : {add, send.findChild<QPushButton*>("copySenderMessage")}) {
+            QVERIFY(action);
+            const auto palette = action->palette();
+            const auto background = palette.color(QPalette::Button);
+            QVERIFY(background.green() > background.blue());
+            QVERIFY(readable(palette.color(QPalette::ButtonText), background));
+        }
         send.updateView();
         auto* send_amount = send.findChild<QLineEdit*>("amountEdit");
         send_amount->setText("0");
         send.setFixedSize(1194, 645);
         QCoreApplication::processEvents();
-        const auto* amount_help = send.findChild<QLabel*>("amountValidationLabel");
         const int input_bottom = send_amount->mapTo(&send, send_amount->rect().bottomLeft()).y();
         const int help_top = amount_help->mapTo(&send, amount_help->rect().topLeft()).y();
         QVERIFY2(help_top > input_bottom, qPrintable(QString("%1 amount message top %2 overlaps input bottom %3; page minimum height %4")

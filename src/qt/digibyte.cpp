@@ -475,6 +475,21 @@ void DigiByteApplication::requestInitialize()
 
 void DigiByteApplication::requestShutdown()
 {
+    if (shutdownWindow) return;
+#ifdef ENABLE_WALLET
+    if (paymentServer) paymentServer->stop();
+    // Loading a second wallet may still be waiting for the GUI thread to
+    // parent its model. Joining the wallet worker here would block both
+    // threads. Keep processing GUI events until the startup activity ends.
+    if (m_wallet_controller) {
+        if (auto* loading = m_wallet_controller->findChild<LoadWalletsActivity*>()) {
+            pollShutdownTimer->stop();
+            connect(loading, &QObject::destroyed, this, &DigiByteApplication::requestShutdown,
+                    static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection));
+            return;
+        }
+    }
+#endif
     for (const auto w : QGuiApplication::topLevelWindows()) {
         w->hide();
     }
@@ -540,10 +555,17 @@ void DigiByteApplication::initializeResult(bool success, interfaces::BlockAndHea
 #ifdef ENABLE_WALLET
         if (WalletModel::isWalletEnabled()) {
             m_wallet_controller = new WalletController(*clientModel, platformStyle, this);
-            window->setWalletController(m_wallet_controller, /*show_loading_minimized=*/start_minimized);
             if (paymentServer) {
                 paymentServer->setOptionsModel(optionsModel);
+                connect(paymentServer, &PaymentServer::receivedPaymentRequest, window, &DigiByteGUI::handlePaymentRequest);
+                connect(paymentServer, &PaymentServer::receivedDigiDollarInvoice, window, &DigiByteGUI::handleDigiDollarInvoice);
+                connect(window, &DigiByteGUI::receivedURI, paymentServer, &PaymentServer::handleURIOrFile);
+                connect(paymentServer, &PaymentServer::message, window, [this](const QString& title, const QString& message, unsigned int style) {
+                    window->message(title, message, style);
+                });
+                connect(window, &DigiByteGUI::walletsLoaded, paymentServer, &PaymentServer::uiReady, Qt::QueuedConnection);
             }
+            window->setWalletController(m_wallet_controller, /*show_loading_minimized=*/start_minimized);
         }
 #endif // ENABLE_WALLET
 
@@ -557,18 +579,6 @@ void DigiByteApplication::initializeResult(bool success, interfaces::BlockAndHea
         }
         Q_EMIT windowShown(window);
 
-#ifdef ENABLE_WALLET
-        // Now that initialization/startup is done, process any command-line
-        // digibyte: URIs or payment requests:
-        if (paymentServer) {
-            connect(paymentServer, &PaymentServer::receivedPaymentRequest, window, &DigiByteGUI::handlePaymentRequest);
-            connect(window, &DigiByteGUI::receivedURI, paymentServer, &PaymentServer::handleURIOrFile);
-            connect(paymentServer, &PaymentServer::message, [this](const QString& title, const QString& message, unsigned int style) {
-                window->message(title, message, style);
-            });
-            QTimer::singleShot(100ms, paymentServer, &PaymentServer::uiReady);
-        }
-#endif
         pollShutdownTimer->start(SHUTDOWN_POLLING_DELAY);
     } else {
         requestShutdown();

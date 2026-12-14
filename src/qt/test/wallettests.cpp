@@ -15,6 +15,7 @@
 #include <qt/optionsmodel.h>
 #include <qt/overviewpage.h>
 #include <qt/platformstyle.h>
+#include <qt/qrimagewidget.h>
 #include <qt/qvalidatedlineedit.h>
 #include <qt/receivecoinsdialog.h>
 #include <qt/receiverequestdialog.h>
@@ -24,6 +25,7 @@
 #include <qt/transactiontablemodel.h>
 #include <qt/transactionview.h>
 #include <qt/walletmodel.h>
+#include <qt/walletmodeltransaction.h>
 #include <script/solver.h>
 #include <test/util/setup_common.h>
 #include <validation.h>
@@ -34,6 +36,7 @@
 #include <memory>
 
 #include <QAbstractButton>
+#include <QAbstractSpinBox>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -43,6 +46,7 @@
 #include <QTimer>
 #include <QSignalSpy>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 #include <QTextEdit>
 #include <QListView>
 #include <QDialogButtonBox>
@@ -304,8 +308,16 @@ void TestGUI(interfaces::Node& node, const std::shared_ptr<wallet::CWallet>& wal
     // Send two transactions, and verify they are added to transaction list.
     TransactionTableModel* transactionTableModel = walletModel.getTransactionTableModel();
     QCOMPARE(transactionTableModel->rowCount({}), 105);
+    auto* note = sendCoinsDialog.findChild<QLineEdit*>("localNote");
+    QVERIFY(note);
+    note->setText("Private reference 42");
     uint256 txid1 = SendCoins(*wallet.get(), sendCoinsDialog, PKHash(), 5 * COIN, /*rbf=*/false);
+    const auto first_tx = walletModel.wallet().getWalletTx(txid1);
+    QVERIFY(first_tx.value_map.count("comment"));
+    QCOMPARE(first_tx.value_map.at("comment"), std::string{"Private reference 42"});
+    QVERIFY(note->text().isEmpty());
     uint256 txid2 = SendCoins(*wallet.get(), sendCoinsDialog, PKHash(), 10 * COIN, /*rbf=*/true);
+    QVERIFY(!walletModel.wallet().getWalletTx(txid2).value_map.count("comment"));
     // Transaction table model updates on a QueuedConnection, so process events to ensure it's updated.
     qApp->processEvents();
     QCOMPARE(transactionTableModel->rowCount({}), 107);
@@ -397,9 +409,37 @@ void TestGUI(interfaces::Node& node, const std::shared_ptr<wallet::CWallet>& wal
     QCOMPARE(entry.recipient.sPaymentRequest, std::string{});
     QCOMPARE(entry.recipient.authenticatedMerchant, QString{});
 
-    // Check Remove button
     QTableView* table = receiveCoinsDialog.findChild<QTableView*>("recentRequestsView");
     table->selectRow(currentRowCount-1);
+    QCOMPARE(requestTableModel->columnCount({}), 5);
+    QCOMPARE(requestTableModel->index(currentRowCount - 1, RecentRequestsTableModel::Address).data().toString(), address);
+    auto* edit = receiveCoinsDialog.findChild<QPushButton*>("editRequestButton");
+    QVERIFY(edit && edit->isEnabled());
+    QTimer::singleShot(0, &receiveCoinsDialog, [] {
+        auto* editor = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        QVERIFY(editor);
+        auto* message = editor->findChild<QLineEdit*>("requestMessageEdit");
+        auto* amount = editor->findChild<DigiByteAmountField*>("requestAmountEdit");
+        if (!message || !amount) {
+            editor->reject();
+            QFAIL("Missing request fields");
+        }
+        message->setText("Invoice #2");
+        amount->setValue(2 * COIN);
+        editor->accept();
+    });
+    edit->click();
+    requests = walletModel.wallet().getAddressReceiveRequests();
+    QCOMPARE(requests.size(), size_t{1});
+    RecentRequestEntry edited;
+    DataStream{MakeUCharSpan(requests.front())} >> edited;
+    QCOMPARE(edited.id, entry.id);
+    QCOMPARE(edited.date, entry.date);
+    QCOMPARE(edited.recipient.address, address);
+    QCOMPARE(edited.recipient.amount, 2 * COIN);
+    QCOMPARE(edited.recipient.message, QString{"Invoice #2"});
+
+    // Check Remove button
     QPushButton* removeRequestButton = receiveCoinsDialog.findChild<QPushButton*>("removeRequestButton");
     removeRequestButton->click();
     QCOMPARE(requestTableModel->rowCount({}), currentRowCount-1);
@@ -496,6 +536,128 @@ void WalletTests::walletTests()
     TestGUI(m_node);
 }
 
+void WalletTests::paymentLinkRecipientRows()
+{
+    BasicTestingSetup test{ChainType::REGTEST};
+    const std::unique_ptr<const PlatformStyle> style{PlatformStyle::instantiate("other")};
+    SendCoinsDialog dialog(style.get());
+    auto* entries = dialog.findChild<QVBoxLayout*>("entries");
+    QVERIFY(entries);
+    QCOMPARE(entries->count(), 1);
+    auto* entry = qobject_cast<SendCoinsEntry*>(entries->itemAt(0)->widget());
+    QVERIFY(entry);
+    auto* spin = entry->findChild<QAbstractSpinBox*>();
+    QVERIFY(spin);
+    QVERIFY(!spin->hasFocus());
+    QVERIFY(spin->focusPolicy() != Qt::WheelFocus);
+    QWheelEvent wheel(QPointF(5, 5), QPointF(5, 5), {}, QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(spin, &wheel);
+    QVERIFY(!wheel.isAccepted());
+    QVERIFY(entry->isClear());
+
+    SendCoinsRecipient payment;
+    payment.address = QString::fromStdString(EncodeDestination(WitnessV0KeyHash{})).toUpper();
+    payment.amount = 100 * COIN;
+    payment.label = QStringLiteral("Receive-DGB");
+    payment.message = QStringLiteral("Hello World");
+    QVERIFY(dialog.handlePaymentRequest(payment));
+    QCOMPARE(entries->count(), 1);
+    QCOMPARE(entry->getValue().address, payment.address);
+    QCOMPARE(entry->getValue().amount, payment.amount);
+    QCOMPARE(entry->getValue().label, payment.label);
+    QCOMPARE(entry->getValue().message, payment.message);
+
+    auto* sender = entry->findChild<QLineEdit*>("senderMessage");
+    auto* copy = entry->findChild<QPushButton*>("copySenderMessage");
+    auto* note = dialog.findChild<QLineEdit*>("localNote");
+    QVERIFY(sender && copy && note);
+    QVERIFY(!copy->isEnabled());
+    sender->setText("Danke & Grüße #01");
+    note->setText("Only in my wallet");
+    copy->click();
+    QCOMPARE(QApplication::clipboard()->text(), sender->text());
+    QCOMPARE(entry->getValue().message, payment.message);
+    dialog.setPrivacy(true);
+    QVERIFY(sender->parentWidget()->isHidden());
+    QVERIFY(note->isHidden());
+    dialog.setPrivacy(false);
+    QVERIFY(!sender->parentWidget()->isHidden());
+    QVERIFY(!note->isHidden());
+
+#ifdef USE_QRCODE
+    // Three UTF-8 bytes per character exercise the densest sender QR.
+    sender->setText(QString(sender->maxLength(), QChar(0x20ac)));
+    auto* show_qr = entry->findChild<QPushButton*>("showSenderQR");
+    QVERIFY(show_qr && show_qr->isEnabled());
+    QImage image;
+    QTimer::singleShot(0, entry, [&] {
+        if (auto* message = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+            if (auto* qr = message->findChild<QRImageWidget*>()) image = qr->exportImage();
+            message->reject();
+        }
+    });
+    show_qr->click();
+    QVERIFY(!image.isNull());
+    QCOMPARE(image.width(), image.height());
+    int margin{0};
+    while (margin < image.width() && image.pixelColor(margin, margin) == Qt::white) ++margin;
+    QVERIFY(margin >= 16 && margin < image.width() / 2);
+    QCOMPARE(margin % 4, 0);
+    QCOMPARE(image.width() % (margin / 4), 0);
+    QCOMPARE(image.pixelColor(image.width() - margin - 1, margin), QColor(Qt::black));
+    QCOMPARE(image.pixelColor(image.width() - margin, margin), QColor(Qt::white));
+#endif
+
+    entry->clear();
+    QVERIFY(sender->text().isEmpty());
+    QVERIFY(!copy->isEnabled());
+
+    // Manual edits can change the recipient before getValue() has ever read it.
+    SendCoinsRecipient other;
+    other.address = QString::fromStdString(EncodeDestination(PKHash{}));
+    other.amount = COIN;
+    entry->setAddress(payment.address);
+    sender->setText("For the first recipient");
+    entry->setAddress(other.address);
+    QVERIFY(sender->text().isEmpty());
+    QVERIFY(!copy->isEnabled());
+    QCOMPARE(note->text(), QStringLiteral("Only in my wallet"));
+
+    // A real amount-only draft must survive cancellation, including its fee option.
+    entry->clear();
+    entry->setAmount(COIN / 1000);
+    entry->checkSubtractFeeFromAmount();
+    ConfirmMessage(nullptr, std::chrono::milliseconds{0});
+    QVERIFY(!dialog.handlePaymentRequest(payment));
+    QCOMPARE(entries->count(), 1);
+    QVERIFY(entry->getValue().address.isEmpty());
+    QCOMPARE(entry->getValue().amount, COIN / 1000);
+    QVERIFY(entry->getValue().fSubtractFeeFromAmount);
+    QTimer::singleShot(0, &dialog, [] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            box->button(QMessageBox::Yes)->click();
+        }
+    });
+    QVERIFY(dialog.handlePaymentRequest(payment));
+    QCOMPARE(entries->count(), 1);
+    QCOMPARE(entry->getValue().amount, payment.amount);
+    QVERIFY(!entry->getValue().fSubtractFeeFromAmount);
+
+    // A payment to a different address still adds another recipient.
+    QVERIFY(dialog.handlePaymentRequest(other));
+    QCOMPARE(entries->count(), 2);
+    QCOMPARE(entry->getValue().address, payment.address);
+    const auto messages = dialog.findChildren<QLineEdit*>("senderMessage");
+    QCOMPARE(messages.size(), 2);
+    sender->setText("First recipient only");
+    for (auto* field : messages) {
+        if (field != sender) QVERIFY(field->text().isEmpty());
+    }
+    dialog.clear();
+    QVERIFY(note->text().isEmpty());
+    QCOMPARE(entries->count(), 1);
+}
+
 void WalletTests::sendValidationExplainsInvalidFields()
 {
     TestChain100Setup test;
@@ -536,6 +698,12 @@ void WalletTests::sendValidationExplainsInvalidFields()
     check("not-an-address", COIN, "valid DigiByte address");
     check(valid_address, 0, "greater than zero");
     check(valid_address, 1, "too small");
+
+    // Upper- and lowercase Bech32 encode the same destination.
+    const auto bech32 = QString::fromStdString(EncodeDestination(WitnessV0KeyHash{}));
+    WalletModelTransaction duplicate({SendCoinsRecipient{bech32, {}, COIN, {}},
+                                      SendCoinsRecipient{bech32.toUpper(), {}, COIN, {}}});
+    QCOMPARE(gui.walletModel->prepareTransaction(duplicate, *dialog.getCoinControl()).status, WalletModel::DuplicateAddress);
 
     // A valid first recipient must not hide an empty second recipient.
     address->setText(valid_address);

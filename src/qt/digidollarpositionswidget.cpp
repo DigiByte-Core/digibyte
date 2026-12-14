@@ -852,6 +852,13 @@ void DigiDollarPositionsWidget::addPositionToTable(const DigiDollarPosition& pos
         redeemButton->setEnabled(false);
         redeemButton->setToolTip(tr("This mint has no confirmed vault to redeem."));
     }
+    // Measure the final (possibly translated) status with the active style.
+    redeemButton->ensurePolished();
+    const int width = qMax(96, redeemButton->sizeHint().width());
+    redeemButton->setFixedWidth(width);
+    if (m_positionsTable->columnWidth(COL_ACTIONS) < width + 4) {
+        m_positionsTable->setColumnWidth(COL_ACTIONS, width + 4);
+    }
     m_positionsTable->setCellWidget(row, COL_ACTIONS, redeemButton);
 }
 
@@ -884,7 +891,7 @@ QPushButton* DigiDollarPositionsWidget::createRedeemButton(const QString& positi
 
     QPushButton* button = new QPushButton(buttonText, this);
     button->setProperty("positionId", positionId);
-    button->setFixedSize(96, 28);
+    button->setFixedHeight(28);
 
     // Apply enhanced theme-aware styling
     QPalette palette = QApplication::palette();

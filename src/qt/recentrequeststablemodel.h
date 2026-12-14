@@ -62,6 +62,7 @@ public:
         Label = 1,
         Message = 2,
         Amount = 3,
+        Address = 4,
         NUMBER_OF_COLUMNS
     };
 
@@ -70,7 +71,6 @@ public:
     int rowCount(const QModelIndex &parent) const override;
     int columnCount(const QModelIndex &parent) const override;
     QVariant data(const QModelIndex &index, int role) const override;
-    bool setData(const QModelIndex &index, const QVariant &value, int role) override;
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
     QModelIndex index(int row, int column, const QModelIndex &parent = QModelIndex()) const override;
     bool removeRows(int row, int count, const QModelIndex &parent = QModelIndex()) override;
@@ -79,7 +79,10 @@ public:
     /*@}*/
 
     const RecentRequestEntry &entry(int row) const { return list[row]; }
-    void addNewRequest(const SendCoinsRecipient &recipient);
+    /** Return the wallet request ID or zero if the write failed. */
+    int64_t addNewRequest(const SendCoinsRecipient& recipient);
+    bool updateRequest(const RecentRequestEntry& entry);
+    int findRequest(const QString& address, int64_t id) const;
     void addNewRequest(const std::string &recipient);
     void addNewRequest(RecentRequestEntry &recipient);
 

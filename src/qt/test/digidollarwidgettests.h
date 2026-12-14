@@ -84,6 +84,7 @@ private Q_SLOTS:
     void ddReceiveEditCancelLeavesRequestUnchanged();
     void ddReceiveRemovePersistsAndKeepsDgbSeparated();
     void ddReceiveRequestDialogFormatsURIAndAmount();
+    void nativePaymentLinks();
     void ddReceiveRejectsMalformedRequestAmount();
     void ddReceiveRequestDialogReportsQRSaveFailure();
     void darkThemePeerDetailWidgetHasExplicitRule();

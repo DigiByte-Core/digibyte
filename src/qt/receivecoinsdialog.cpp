@@ -15,7 +15,11 @@
 #include <qt/recentrequeststablemodel.h>
 #include <qt/walletmodel.h>
 
+#include <algorithm>
+
 #include <QAction>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QCursor>
 #include <QMessageBox>
 #include <QScrollBar>
@@ -42,9 +46,20 @@ ReceiveCoinsDialog::ReceiveCoinsDialog(const PlatformStyle *_platformStyle, QWid
         ui->removeRequestButton->setIcon(_platformStyle->SingleColorIcon(":/icons/remove"));
     }
 
+    ui->requestPreview->hide();
+    ui->requestQR->hide();
+    ui->addressEdit->setFont(GUIUtil::fixedPitchFont());
+    connect(ui->editRequestButton, &QPushButton::clicked, this, &ReceiveCoinsDialog::editRequest);
+    connect(ui->copyAddressButton, &QPushButton::clicked, this, &ReceiveCoinsDialog::copyAddress);
+    connect(ui->copyLinkButton, &QPushButton::clicked, this, &ReceiveCoinsDialog::copyURI);
+    connect(ui->copyQRButton, &QPushButton::clicked, ui->requestQR, &QRImageWidget::copyImage);
+    connect(ui->saveQRButton, &QPushButton::clicked, ui->requestQR, &QRImageWidget::saveImage);
+
     // context menu
     contextMenu = new QMenu(this);
-    contextMenu->addAction(tr("Copy &URI"), this, &ReceiveCoinsDialog::copyURI);
+    contextMenu->addAction(tr("&Edit request"), this, &ReceiveCoinsDialog::editRequest);
+    contextMenu->addSeparator();
+    contextMenu->addAction(tr("Copy Payment &Link"), this, &ReceiveCoinsDialog::copyURI);
     contextMenu->addAction(tr("&Copy address"), this, &ReceiveCoinsDialog::copyAddress);
     copyLabelAction = contextMenu->addAction(tr("Copy &label"), this, &ReceiveCoinsDialog::copyLabel);
     copyMessageAction = contextMenu->addAction(tr("Copy &message"), this, &ReceiveCoinsDialog::copyMessage);
@@ -52,21 +67,13 @@ ReceiveCoinsDialog::ReceiveCoinsDialog(const PlatformStyle *_platformStyle, QWid
     connect(ui->recentRequestsView, &QWidget::customContextMenuRequested, this, &ReceiveCoinsDialog::showMenu);
 
     connect(ui->clearButton, &QPushButton::clicked, this, &ReceiveCoinsDialog::clear);
+    connect(ui->clearButton, &QPushButton::clicked, ui->recentRequestsView, &QTableView::clearSelection);
 
     QTableView* tableView = ui->recentRequestsView;
     tableView->verticalHeader()->hide();
     tableView->setAlternatingRowColors(true);
     tableView->setSelectionBehavior(QAbstractItemView::SelectRows);
-    tableView->setSelectionMode(QAbstractItemView::ContiguousSelection);
-
-    QSettings settings;
-    if (!tableView->horizontalHeader()->restoreState(settings.value("RecentRequestsViewHeaderState").toByteArray())) {
-        tableView->setColumnWidth(RecentRequestsTableModel::Date, DATE_COLUMN_WIDTH);
-        tableView->setColumnWidth(RecentRequestsTableModel::Label, LABEL_COLUMN_WIDTH);
-        tableView->setColumnWidth(RecentRequestsTableModel::Amount, AMOUNT_MINIMUM_COLUMN_WIDTH);
-        tableView->horizontalHeader()->setMinimumSectionSize(MINIMUM_COLUMN_WIDTH);
-        tableView->horizontalHeader()->setStretchLastSection(true);
-    }
+    tableView->setSelectionMode(QAbstractItemView::ExtendedSelection);
 }
 
 void ReceiveCoinsDialog::setModel(WalletModel *_model)
@@ -84,6 +91,14 @@ void ReceiveCoinsDialog::setModel(WalletModel *_model)
         // Use the model directly - DD addresses are now filtered at the model level
         // (in RecentRequestsTableModel::addNewRequest) for clean DGB/DD separation
         tableView->setModel(_model->getRecentRequestsTableModel());
+        QSettings settings;
+        if (!tableView->horizontalHeader()->restoreState(settings.value("RecentRequestsViewHeaderStateV2").toByteArray())) {
+            tableView->setColumnWidth(RecentRequestsTableModel::Date, DATE_COLUMN_WIDTH);
+            tableView->setColumnWidth(RecentRequestsTableModel::Label, LABEL_COLUMN_WIDTH);
+            tableView->setColumnWidth(RecentRequestsTableModel::Amount, AMOUNT_MINIMUM_COLUMN_WIDTH);
+            tableView->horizontalHeader()->setMinimumSectionSize(MINIMUM_COLUMN_WIDTH);
+            tableView->horizontalHeader()->setStretchLastSection(true);
+        }
         tableView->sortByColumn(RecentRequestsTableModel::Date, Qt::DescendingOrder);
 
         connect(tableView->selectionModel(),
@@ -117,7 +132,7 @@ void ReceiveCoinsDialog::setModel(WalletModel *_model)
 ReceiveCoinsDialog::~ReceiveCoinsDialog()
 {
     QSettings settings;
-    settings.setValue("RecentRequestsViewHeaderState", ui->recentRequestsView->horizontalHeader()->saveState());
+    settings.setValue("RecentRequestsViewHeaderStateV2", ui->recentRequestsView->horizontalHeader()->saveState());
     delete ui;
 }
 
@@ -164,14 +179,19 @@ void ReceiveCoinsDialog::on_receiveButton_clicked()
         // Success
         SendCoinsRecipient info(address, label,
             ui->reqAmount->value(), ui->reqMessage->text());
+        const int64_t id = model->getRecentRequestsTableModel()->addNewRequest(info);
+        if (!id) {
+            QMessageBox::critical(this, windowTitle(), tr("The address was created, but the payment request could not be saved."));
+            return;
+        }
+        selectRequest(address, id);
         ReceiveRequestDialog *dialog = new ReceiveRequestDialog(this);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->setModel(model);
         dialog->setInfo(info);
         dialog->show();
 
-        /* Store request for later reference */
-        model->getRecentRequestsTableModel()->addNewRequest(info);
+        clear();
         break;
     }
     case AddressTableModel::EditStatus::WALLET_UNLOCK_FAILURE:
@@ -190,7 +210,6 @@ void ReceiveCoinsDialog::on_receiveButton_clicked()
     case AddressTableModel::EditStatus::NO_CHANGES:
         assert(false);
     }
-    clear();
 }
 
 void ReceiveCoinsDialog::on_recentRequestsView_doubleClicked(const QModelIndex &index)
@@ -205,10 +224,76 @@ void ReceiveCoinsDialog::on_recentRequestsView_doubleClicked(const QModelIndex &
 
 void ReceiveCoinsDialog::recentRequestsView_selectionChanged(const QItemSelection &selected, const QItemSelection &deselected)
 {
-    // Enable Show/Remove buttons only if anything is selected.
-    bool enable = !ui->recentRequestsView->selectionModel()->selectedRows().isEmpty();
-    ui->showRequestButton->setEnabled(enable);
-    ui->removeRequestButton->setEnabled(enable);
+    updatePreview();
+}
+
+void ReceiveCoinsDialog::updatePreview()
+{
+    const auto selection = ui->recentRequestsView->selectionModel()->selectedRows();
+    ui->showRequestButton->setEnabled(!selection.isEmpty());
+    ui->editRequestButton->setEnabled(selection.size() == 1);
+    ui->removeRequestButton->setEnabled(!selection.isEmpty());
+    ui->requestPreview->setVisible(selection.size() == 1);
+    if (selection.size() != 1) {
+        ui->addressEdit->clear();
+        ui->requestQR->clear();
+        return;
+    }
+    const auto& recipient = model->getRecentRequestsTableModel()->entry(selection.first().row()).recipient;
+    ui->addressEdit->setText(recipient.address);
+    const bool qr = ui->requestQR->setQR(GUIUtil::formatDigiByteURI(recipient), recipient.address);
+    ui->copyQRButton->setEnabled(qr);
+    ui->saveQRButton->setEnabled(qr);
+}
+
+void ReceiveCoinsDialog::selectRequest(const QString& address, int64_t id)
+{
+    auto* requests = model->getRecentRequestsTableModel();
+    const auto* header = ui->recentRequestsView->horizontalHeader();
+    requests->sort(header->sortIndicatorSection(), header->sortIndicatorOrder());
+    const int row = requests->findRequest(address, id);
+    if (row >= 0) ui->recentRequestsView->selectionModel()->setCurrentIndex(
+        requests->index(row, 0), QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    updatePreview();
+}
+
+void ReceiveCoinsDialog::editRequest()
+{
+    const auto index = selectedRow();
+    if (!index.isValid()) return;
+
+    auto entry = model->getRecentRequestsTableModel()->entry(index.row());
+    QDialog dialog(this, GUIUtil::dialog_flags);
+    dialog.setWindowTitle(tr("Edit DigiByte Payment Request"));
+    auto* layout = new QFormLayout(&dialog);
+    auto* address = new QLineEdit(entry.recipient.address, &dialog);
+    address->setReadOnly(true);
+    auto* label = new QLineEdit(entry.recipient.label, &dialog);
+    label->setObjectName("requestLabelEdit");
+    auto* amount = new DigiByteAmountField(&dialog);
+    amount->setObjectName("requestAmountEdit");
+    amount->setDisplayUnit(model->getOptionsModel()->getDisplayUnit());
+    amount->setValue(entry.recipient.amount);
+    auto* message = new QLineEdit(entry.recipient.message, &dialog);
+    message->setObjectName("requestMessageEdit");
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addRow(tr("Address:"), address);
+    layout->addRow(tr("&Label:"), label);
+    layout->addRow(tr("&Amount:"), amount);
+    layout->addRow(tr("&Message:"), message);
+    layout->addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    entry.recipient.label = label->text();
+    entry.recipient.amount = amount->value();
+    entry.recipient.message = message->text();
+    if (!model->getRecentRequestsTableModel()->updateRequest(entry)) {
+        QMessageBox::critical(this, windowTitle(), tr("The payment request could not be updated."));
+        return;
+    }
+    selectRequest(entry.recipient.address, entry.id);
 }
 
 void ReceiveCoinsDialog::on_showRequestButton_clicked()
@@ -227,11 +312,14 @@ void ReceiveCoinsDialog::on_removeRequestButton_clicked()
     if(!model || !model->getRecentRequestsTableModel() || !ui->recentRequestsView->selectionModel())
         return;
     QModelIndexList selection = ui->recentRequestsView->selectionModel()->selectedRows();
-    if(selection.empty())
-        return;
-    // correct for selection mode ContiguousSelection
-    QModelIndex firstIndex = selection.at(0);
-    model->getRecentRequestsTableModel()->removeRows(firstIndex.row(), selection.length(), firstIndex.parent());
+    std::sort(selection.begin(), selection.end(), [](const QModelIndex& a, const QModelIndex& b) { return a.row() > b.row(); });
+    for (const auto& index : selection) {
+        if (!model->getRecentRequestsTableModel()->removeRow(index.row())) {
+            QMessageBox::critical(this, windowTitle(), tr("Could not remove all selected payment requests."));
+            break;
+        }
+    }
+    updatePreview();
 }
 
 QModelIndex ReceiveCoinsDialog::selectedRow()
@@ -239,10 +327,7 @@ QModelIndex ReceiveCoinsDialog::selectedRow()
     if(!model || !model->getRecentRequestsTableModel() || !ui->recentRequestsView->selectionModel())
         return QModelIndex();
     QModelIndexList selection = ui->recentRequestsView->selectionModel()->selectedRows();
-    if(selection.empty())
-        return QModelIndex();
-    // correct for selection mode ContiguousSelection
-    return selection.at(0);
+    return selection.size() == 1 ? selection.first() : QModelIndex{};
 }
 
 // copy column of selected row to clipboard
@@ -258,6 +343,9 @@ void ReceiveCoinsDialog::copyColumnToClipboard(int column)
 // context menu
 void ReceiveCoinsDialog::showMenu(const QPoint &point)
 {
+    const auto target = ui->recentRequestsView->indexAt(point);
+    if (!target.isValid()) return;
+    ui->recentRequestsView->selectionModel()->setCurrentIndex(target, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     const QModelIndex sel = selectedRow();
     if (!sel.isValid()) {
         return;

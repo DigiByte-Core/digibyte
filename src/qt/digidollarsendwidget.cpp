@@ -8,6 +8,8 @@
 #include <qt/walletmodel.h>
 #include <qt/clientmodel.h>
 #include <qt/guiutil.h>
+#include <qt/paymentlink.h>
+#include <digidollar/amount.h>
 #include <qt/digibyteunits.h>
 #include <qt/digidollarcoincontroldialog.h>
 #include <qt/platformstyle.h>
@@ -27,6 +29,12 @@
 #include <cmath>
 
 #include <QLabel>
+#include <QSignalBlocker>
+#include <QSettings>
+#include <QSet>
+#include <QScopedValueRollback>
+#include <QRegularExpressionValidator>
+#include <QComboBox>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QPainter>
@@ -44,6 +52,7 @@
 #include <QScrollArea>
 #include <QSpacerItem>
 #include <QSizePolicy>
+#include <QStyledItemDelegate>
 #include <QPalette>
 #include <QProgressDialog>
 #include <QAbstractButton>
@@ -60,6 +69,43 @@ constexpr double DD_SEND_MAX_DOLLARS = 100000.00;
 constexpr int DD_SEND_DECIMAL_PLACES = 2;
 } // namespace
 
+namespace {
+DigiDollar::DDAmountParseResult ParseRecipientAmount(const QString& text, bool cents)
+{
+    return DigiDollar::ParseDDAmount(text.toStdString(),
+        cents ? DigiDollar::DDAmountUnit::CENTS : DigiDollar::DDAmountUnit::DOLLARS,
+        DigiDollar::MAX_DD_RPC_AMOUNT_CENTS);
+}
+
+QString RecipientAmount(CAmount cents, bool as_cents)
+{
+    return QString::fromStdString(as_cents ? DigiDollar::FormatDDAmountCents(cents)
+                                          : DigiDollar::FormatDDAmountDollars(cents));
+}
+} // namespace
+
+struct DigiDollarSendWidget::RecipientRows
+{
+    struct Entry {
+        QFrame* frame;
+        QLineEdit* address;
+        QLineEdit* amount;
+        QLabel* notice;
+        QWidget* sender;
+        QPushButton* remove;
+        QLabel* unit;
+    };
+    QList<Entry> entries;
+    QComboBox* unit{nullptr};
+    QValidator* cent_validator{nullptr};
+    QVBoxLayout* extra{nullptr};
+    QPushButton* add{nullptr};
+    QLabel* problem{nullptr};
+    CAmount available{0};
+    bool cents{false};
+    bool busy{false};
+};
+
 DigiDollarSendWidget::DigiDollarSendWidget(const PlatformStyle *platformStyle, QWidget *parent) :
     QWidget(parent),
     m_mainLayout(nullptr),
@@ -74,7 +120,7 @@ DigiDollarSendWidget::DigiDollarSendWidget(const PlatformStyle *platformStyle, Q
     m_amountLayout(nullptr),
     m_amountLabel(nullptr),
     m_amountEdit(nullptr),
-    m_amountSuffix(nullptr),
+    m_rows(std::make_unique<RecipientRows>()),
     m_useAvailableBalanceButton(nullptr),
     m_amountValidationLabel(nullptr),
     m_usdEquivalentLabel(nullptr),
@@ -125,7 +171,17 @@ DigiDollarSendWidget::~DigiDollarSendWidget()
 void DigiDollarSendWidget::setupUI()
 {
     // Create main layout - compact like DGB tabs
-    m_mainLayout = new QVBoxLayout(this);
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto* scroll = new QScrollArea(this);
+    scroll->setObjectName("ddSendScroll");
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    auto* contents = new QWidget(scroll);
+    contents->setObjectName("ddSendContents");
+    scroll->setWidget(contents);
+    layout->addWidget(scroll);
+    m_mainLayout = new QVBoxLayout(contents);
     m_mainLayout->setSpacing(0);
     m_mainLayout->setContentsMargins(0, 0, 0, 0);
 
@@ -140,14 +196,13 @@ void DigiDollarSendWidget::setupUI()
     setupCoinControlSection();
     setupAddressSection();
     setupAmountSection();
+    setupRecipientRows();
     setupNoteSection();
     setupFeeSection();
     setupButtonSection();
 
     // Add stretch to push content to top
     m_mainLayout->addStretch();
-
-    setLayout(m_mainLayout);
 }
 
 void DigiDollarSendWidget::setupCoinControlSection()
@@ -206,7 +261,6 @@ void DigiDollarSendWidget::setupAddressSection()
     // Address label and input with paste button
     m_addressLabel = new QLabel(tr("Pay To:"), this);
     m_addressLabel->setToolTip(tr("Enter the DigiDollar address of the recipient"));
-    m_addressLabel->setBuddy(m_addressEdit);
 
     // Create horizontal layout for address input and paste button
     QHBoxLayout* addressInputLayout = new QHBoxLayout();
@@ -214,6 +268,7 @@ void DigiDollarSendWidget::setupAddressSection()
 
     m_addressEdit = new QLineEdit(this);
     m_addressEdit->setObjectName("addressEdit");
+    m_addressLabel->setBuddy(m_addressEdit);
     m_addressEdit->setValidator(m_addressValidator);
     m_addressEdit->setPlaceholderText(tr("Enter a DigiDollar address"));
     m_addressEdit->setToolTip(tr("The DigiDollar address to send the payment to.\n\nValid formats:\n• DD... (Mainnet)\n• TD... (Testnet)\n• RD... (Regtest)"));
@@ -232,7 +287,7 @@ void DigiDollarSendWidget::setupAddressSection()
         return QIcon(pixmap);
     };
     m_pasteAddressButton = new QToolButton(this);
-    m_pasteAddressButton->setToolTip(tr("Paste address from clipboard (Alt+P)"));
+    new PaymentLinks::PasteFilter(m_addressEdit, m_pasteAddressButton);
     m_pasteAddressButton->setIconSize(QSize(22, 22));
     m_pasteAddressButton->setShortcut(QKeySequence("Alt+P"));
     m_pasteAddressButton->setIcon(buttonIcon(":/icons/editpaste"));
@@ -256,6 +311,17 @@ void DigiDollarSendWidget::setupAddressSection()
     m_addressValidationLabel->setText(tr("Enter a valid DigiDollar address (DD, TD, or RD prefix)"));
     m_addressValidationLabel->setWordWrap(true);
     m_addressLayout->addWidget(m_addressValidationLabel, 1, 1);
+    m_invoiceNotice = new QLabel(this);
+    m_invoiceNotice->setObjectName("invoiceNotice");
+    m_invoiceNotice->setTextFormat(Qt::PlainText);
+    m_invoiceNotice->setWordWrap(true);
+    m_invoiceNotice->hide();
+    m_addressLayout->addWidget(m_invoiceNotice, 2, 1);
+    const auto clear_notice = [this] {
+        m_invoiceNotice->clear();
+        m_invoiceNotice->hide();
+    };
+    connect(m_addressEdit, &QLineEdit::textChanged, this, clear_notice);
 
     m_mainLayout->addWidget(m_addressFrame);
 }
@@ -277,10 +343,15 @@ void DigiDollarSendWidget::setupAmountSection()
     // Amount input with use available balance button
     m_amountLabel = new QLabel(tr("Amount:"), this);
     m_amountLabel->setToolTip(tr("Enter the amount of DigiDollar to send"));
-    m_amountLabel->setBuddy(m_amountEdit);
 
     m_amountEdit = new QLineEdit(this);
     m_amountEdit->setObjectName("amountEdit");
+    m_amountLabel->setBuddy(m_amountEdit);
+    connect(m_amountEdit, &QLineEdit::textChanged, this, [this] {
+        m_invoiceNotice->clear();
+        m_invoiceNotice->hide();
+    });
+    m_rows->cent_validator = new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[0-9]*")), this);
     m_amountEdit->setValidator(m_amountValidator);
     m_amountEdit->setPlaceholderText("0.00");
     m_amountEdit->setToolTip(tr("The amount of DigiDollar to send.\n\n• Minimum: 1.00 $DD\n• Maximum: 100,000.00 $DD\n• Up to 2 decimal places (cents)"));
@@ -289,7 +360,6 @@ void DigiDollarSendWidget::setupAmountSection()
     QFont monospaceFont = GUIUtil::fixedPitchFont();
     m_amountEdit->setFont(monospaceFont);
 
-    // Add stretch to push the button to the right
     m_useAvailableBalanceButton = new QPushButton(tr("Use available balance"), this);
     m_useAvailableBalanceButton->setObjectName("useAvailableBalanceButton");
     m_useAvailableBalanceButton->setToolTip(tr("Use the full available DigiDollar balance (fees are paid in DGB)"));
@@ -297,7 +367,11 @@ void DigiDollarSendWidget::setupAmountSection()
     // Keep the input in the grid so its full themed height sets the row height.
     m_amountLayout->addWidget(m_amountLabel, 0, 0);
     m_amountLayout->addWidget(m_amountEdit, 0, 1);
-    m_amountLayout->addWidget(m_useAvailableBalanceButton, 0, 2);
+    m_rows->unit = new QComboBox(this);
+    m_rows->unit->setObjectName("ddSendUnit");
+    m_rows->unit->setItemDelegate(new QStyledItemDelegate(m_rows->unit));
+    m_rows->unit->addItems({QStringLiteral("$DD"), tr("DD cents")});
+    m_amountLayout->addWidget(m_rows->unit, 0, 2);
 
     // The line that says what is wrong with the amount, under the box it is
     // about. Without it a refused amount showed only a red border and the user
@@ -306,11 +380,12 @@ void DigiDollarSendWidget::setupAmountSection()
     m_amountValidationLabel = new QLabel(this);
     m_amountValidationLabel->setObjectName("amountValidationLabel");
     m_amountValidationLabel->setWordWrap(true);
-    m_amountLayout->addWidget(m_amountValidationLabel, 1, 1, 1, 2);
+    m_amountLayout->addWidget(m_amountValidationLabel, 1, 1, 1, 3);
 
     // USD equivalent display
     m_usdEquivalentLabel = new QLabel(tr("$USD Equivalent:"), this);
     m_usdEquivalentLabel->setObjectName("usdEquivalentLabel");
+    m_usdEquivalentLabel->setWordWrap(true);
     m_usdEquivalentLabel->setToolTip(tr("Equivalent value in US Dollars (DigiDollar is pegged to $1 USD)"));
     m_usdEquivalentValue = new QLabel("0.00 $USD", this);
     m_usdEquivalentValue->setObjectName("usdEquivalentValue");
@@ -330,15 +405,301 @@ void DigiDollarSendWidget::setupAmountSection()
     m_availableBalanceValue->setToolTip(tr("Your current spendable DigiDollar balance"));
 
     m_amountLayout->addWidget(m_availableBalanceLabel, 3, 0);
-    m_amountLayout->addWidget(m_availableBalanceValue, 3, 1, 1, 2);
+    m_amountLayout->addWidget(m_availableBalanceValue, 3, 1);
+    m_amountLayout->addWidget(m_useAvailableBalanceButton, 3, 2, 1, 2);
 
     // Set column widths to prevent layout distortion on initial display
     m_amountLayout->setColumnMinimumWidth(0, 110);  // Label column
     m_amountLayout->setColumnStretch(0, 0);
     m_amountLayout->setColumnStretch(1, 0);
-    m_amountLayout->setColumnStretch(2, 1);
+    m_amountLayout->setColumnStretch(3, 1);
 
     m_mainLayout->addWidget(m_amountFrame);
+}
+
+void DigiDollarSendWidget::setupRecipientRows()
+{
+    auto* remove = new QPushButton(tr("Remove recipient"), this);
+    remove->setObjectName("ddRemoveRecipient");
+    remove->hide();
+    m_addressLayout->addWidget(remove, 0, 2);
+    auto* sender = PaymentLinks::CreateSenderMessage(this);
+    connect(m_addressEdit, &QLineEdit::textChanged, sender, [sender] { PaymentLinks::ClearSenderMessage(sender); });
+    m_amountLayout->addWidget(sender, 4, 0, 1, 4);
+    m_rows->entries.append({m_addressFrame, m_addressEdit, m_amountEdit, m_invoiceNotice, sender, remove, nullptr});
+    m_rows->extra = new QVBoxLayout;
+    m_mainLayout->addLayout(m_rows->extra);
+    m_rows->problem = new QLabel(this);
+    m_rows->problem->setObjectName("ddRecipientProblem");
+    m_rows->problem->setWordWrap(true);
+    m_rows->problem->hide();
+    m_mainLayout->addWidget(m_rows->problem);
+    m_rows->add = new QPushButton(tr("Add recipient"), this);
+    m_rows->add->setObjectName("ddAddRecipient");
+    m_mainLayout->addWidget(m_rows->add, 0, Qt::AlignLeft);
+    connect(remove, &QPushButton::clicked, this, [this] { removeRecipient(0); });
+    connect(m_rows->add, &QPushButton::clicked, this, [this] {
+        addRecipient();
+        m_rows->entries.last().address->setFocus();
+    });
+    connect(m_rows->unit, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, [this](int index) { changeAmountUnit(index == 1); });
+}
+
+void DigiDollarSendWidget::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    if (m_rows->unit->isEnabled()) changeAmountUnit(QSettings().value("DigiDollar/DisplayCents", false).toBool());
+}
+
+bool DigiDollarSendWidget::displaysCents() const
+{
+    return m_rows->cents;
+}
+
+void DigiDollarSendWidget::changeAmountUnit(bool cents)
+{
+    if (cents == displaysCents()) return;
+    const QSignalBlocker block(m_rows->unit);
+    QStringList converted;
+    for (const auto& entry : m_rows->entries) {
+        const auto text = entry.amount->text();
+        const auto parsed = ParseRecipientAmount(text, displaysCents());
+        if (!text.isEmpty() && !parsed.ok()) {
+            m_rows->unit->setCurrentIndex(displaysCents() ? 1 : 0);
+            m_rows->problem->setText(tr("Correct the amount before changing units."));
+            m_rows->problem->show();
+            return;
+        }
+        converted.append(text.isEmpty() ? QString{} : RecipientAmount(parsed.cents, cents));
+    }
+    m_rows->cents = cents;
+    m_rows->unit->setCurrentIndex(cents ? 1 : 0);
+    for (const auto& entry : m_rows->entries) {
+        const QSignalBlocker block_amount(entry.amount);
+        entry.amount->setValidator(cents ? m_rows->cent_validator : m_amountValidator);
+        entry.amount->setPlaceholderText(cents ? "0" : "0.00");
+        entry.amount->setText(converted.takeFirst());
+        if (entry.unit) entry.unit->setText(m_rows->unit->currentText());
+    }
+    QSettings().setValue("DigiDollar/DisplayCents", cents);
+    updateCoinControlLabels();
+    updateBalance();
+    onAmountChanged();
+}
+
+void DigiDollarSendWidget::addRecipient()
+{
+    auto* frame = new QFrame(this);
+    frame->setObjectName("ddRecipient");
+    auto* layout = new QGridLayout(frame);
+    auto* address = new QLineEdit(frame);
+    address->setObjectName("ddRecipientAddress");
+    address->setFont(m_addressEdit->font());
+    address->setValidator(m_addressValidator);
+    address->setPlaceholderText(m_addressEdit->placeholderText());
+    address->setEchoMode(m_privacy ? QLineEdit::Password : QLineEdit::Normal);
+    auto* amount = new QLineEdit(frame);
+    amount->setObjectName("ddRecipientAmount");
+    amount->setFont(m_amountEdit->font());
+    amount->setValidator(m_amountEdit->validator());
+    amount->setPlaceholderText(m_amountEdit->placeholderText());
+    amount->setEchoMode(m_privacy ? QLineEdit::Password : QLineEdit::Normal);
+    auto* unit = new QLabel(m_rows->unit->currentText(), frame);
+    auto* book = new QToolButton(frame);
+    book->setIcon(m_addressBookButton->icon());
+    book->setToolTip(tr("Choose from address book"));
+    auto* paste = new QToolButton(frame);
+    paste->setIcon(m_pasteAddressButton->icon());
+    new PaymentLinks::PasteFilter(address, paste);
+    auto* remove = new QPushButton(tr("Remove recipient"), frame);
+    remove->setObjectName("ddRemoveRecipient");
+    auto* notice = new QLabel(frame);
+    notice->setObjectName("ddRecipientInvoice");
+    notice->setTextFormat(Qt::PlainText);
+    notice->setWordWrap(true);
+    notice->hide();
+    auto* sender = PaymentLinks::CreateSenderMessage(frame);
+    connect(address, &QLineEdit::textChanged, sender, [sender] { PaymentLinks::ClearSenderMessage(sender); });
+    sender->setVisible(!m_privacy);
+    layout->addWidget(new QLabel(tr("Pay To:"), frame), 0, 0);
+    layout->addWidget(address, 0, 1, 1, 2);
+    layout->addWidget(book, 0, 3);
+    layout->addWidget(paste, 0, 4);
+    layout->addWidget(remove, 0, 5);
+    layout->addWidget(notice, 1, 1, 1, 5);
+    layout->addWidget(new QLabel(tr("Amount:"), frame), 2, 0);
+    layout->addWidget(amount, 2, 1);
+    layout->addWidget(unit, 2, 2);
+    layout->setColumnStretch(2, 1);
+    auto* remaining = new QPushButton(tr("Use available balance"), frame);
+    remaining->setObjectName("useAvailableBalanceButton");
+    layout->addWidget(remaining, 2, 3, 1, 3);
+    connect(remaining, &QPushButton::clicked, this, [this, frame] {
+        for (int i = 1; i < m_rows->entries.size(); ++i) {
+            if (m_rows->entries.at(i).frame == frame) return useRemainingBalance(i);
+        }
+    });
+    layout->addWidget(sender, 3, 0, 1, 6);
+    m_rows->entries.append({frame, address, amount, notice, sender, remove, unit});
+    m_rows->extra->addWidget(frame);
+    frame->setEnabled(m_rows->add->isEnabled());
+    const auto changed = [this, notice] {
+        notice->clear();
+        notice->hide();
+        onAmountChanged();
+    };
+    connect(address, &QLineEdit::textChanged, this, changed);
+    connect(amount, &QLineEdit::textChanged, this, changed);
+    connect(paste, &QToolButton::clicked, this, [this, address] {
+        const auto text = QApplication::clipboard()->text().trimmed();
+        if (text.contains(':')) Q_EMIT paymentLinkPasted(text);
+        else address->setText(text);
+    });
+    connect(book, &QToolButton::clicked, this, [this, address] {
+        if (!m_walletModel) return;
+        DDAddressBookPage dialog(m_platformStyle, DDAddressBookPage::ForSelection, this);
+        dialog.setWalletModel(m_walletModel);
+        if (dialog.exec() == QDialog::Accepted && !dialog.getReturnValue().isEmpty()) address->setText(dialog.getReturnValue());
+    });
+    connect(remove, &QPushButton::clicked, this, [this, frame] {
+        for (int i = 1; i < m_rows->entries.size(); ++i) {
+            if (m_rows->entries.at(i).frame == frame) return removeRecipient(i);
+        }
+    });
+    onAmountChanged();
+}
+
+void DigiDollarSendWidget::removeRecipient(int index)
+{
+    if (m_rows->entries.size() < 2) return;
+    if (index == 0) {
+        // Keep the main editor and move all recipient-specific fields together.
+        const auto next = m_rows->entries.at(1);
+        const QSignalBlocker address_block(m_addressEdit);
+        const QSignalBlocker amount_block(m_amountEdit);
+        m_addressEdit->setText(next.address->text());
+        m_amountEdit->setText(next.amount->text());
+        m_invoiceNotice->setText(next.notice->text());
+        m_invoiceNotice->setVisible(!m_privacy && !m_invoiceNotice->text().isEmpty());
+        auto* sender = m_rows->entries.first().sender;
+        sender->findChild<QLineEdit*>("senderMessage")->setText(next.sender->findChild<QLineEdit*>("senderMessage")->text());
+        index = 1;
+    }
+    const auto row = m_rows->entries.takeAt(index);
+    PaymentLinks::ClearSenderMessage(row.sender);
+    m_rows->extra->removeWidget(row.frame);
+    row.frame->hide();
+    row.frame->deleteLater();
+    onAddressChanged();
+    onAmountChanged();
+}
+
+void DigiDollarSendWidget::setRecipientControlsEnabled(bool enabled)
+{
+    m_rows->add->setEnabled(enabled);
+    m_rows->unit->setEnabled(enabled);
+    for (const auto& entry : m_rows->entries) {
+        entry.remove->setEnabled(enabled);
+        entry.sender->setEnabled(enabled);
+        if (entry.frame != m_addressFrame) entry.frame->setEnabled(enabled);
+    }
+}
+
+QList<QPair<QString, qint64>> DigiDollarSendWidget::paymentRecipients() const
+{
+    QList<QPair<QString, qint64>> result;
+    for (const auto& entry : m_rows->entries) {
+        const auto parsed = ParseRecipientAmount(entry.amount->text(), displaysCents());
+        result.append({entry.address->text().trimmed(), parsed.ok() && parsed.cents >= DigiDollar::MIN_PAYMENT_CENTS ? parsed.cents : 0});
+    }
+    return result;
+}
+
+void DigiDollarSendWidget::setPaymentRecipients(const QList<QPair<QString, qint64>>& recipients)
+{
+    while (m_rows->entries.size() > 1) removeRecipient(m_rows->entries.size() - 1);
+    PaymentLinks::ClearSenderMessage(m_rows->entries.first().sender);
+    m_invoiceNotice->clear();
+    m_invoiceNotice->hide();
+    m_addressEdit->clear();
+    m_amountEdit->clear();
+    for (int i = 0; i < recipients.size(); ++i) {
+        if (i != 0) addRecipient();
+        const auto& entry = m_rows->entries.last();
+        entry.address->setText(recipients.at(i).first);
+        if (recipients.at(i).second > 0) entry.amount->setText(RecipientAmount(recipients.at(i).second, displaysCents()));
+    }
+    onAmountChanged();
+}
+
+CAmount DigiDollarSendWidget::paymentTotal() const
+{
+    // At most INT_MAX editors, each bounded by MAX_DD_RPC_AMOUNT_CENTS.
+    CAmount total{0};
+    for (const auto& entry : paymentRecipients()) total += entry.second;
+    return total;
+}
+
+QString DigiDollarSendWidget::recipientProblem() const
+{
+    QSet<QString> seen;
+    const auto recipients = paymentRecipients();
+    for (int i = 0; i < recipients.size(); ++i) {
+        const auto& [address, cents] = recipients.at(i);
+        if (!CDigiDollarAddress::IsValidDigiDollarAddressForCurrentNetwork(address.toStdString())) {
+            return tr("Recipient %1 needs a valid address for this network.").arg(i + 1);
+        }
+        if (seen.contains(address)) return tr("Recipient %1 repeats an address. Each address may appear only once.").arg(i + 1);
+        seen.insert(address);
+        if (cents <= 0) return tr("Enter an amount between %1 and %2 for recipient %3.")
+            .arg(formatDDAmount(DD_SEND_MIN_DOLLARS), formatDDAmount(DD_SEND_MAX_DOLLARS)).arg(i + 1);
+    }
+    return {};
+}
+
+void DigiDollarSendWidget::updateRecipientRows()
+{
+    const bool multiple = m_rows->entries.size() > 1;
+    m_rows->entries.first().remove->setVisible(multiple);
+    const QString problem = multiple ? recipientProblem() : QString{};
+    m_rows->problem->setText(problem);
+    m_rows->problem->setVisible(!problem.isEmpty());
+}
+
+bool DigiDollarSendWidget::insertInvoice(const QString& address, CAmount cents, const QString& message)
+{
+    int target{-1};
+    for (int i = 0; i < m_rows->entries.size(); ++i) {
+        const auto& entry = m_rows->entries.at(i);
+        const bool unfinished = entry.address->text().isEmpty();
+        if (unfinished && entry.amount->text().isEmpty() && entry.sender->findChild<QLineEdit*>("senderMessage")->text().isEmpty()) {
+            if (target < 0) target = i;
+            continue;
+        }
+        // Never silently duplicate an existing recipient, even when another row is empty.
+        if (unfinished ? m_rows->entries.size() != 1 : entry.address->text().trimmed() != address) continue;
+        const QString question = unfinished ? tr("Replace the unfinished payment with this payment link?")
+                                            : tr("Replace the existing payment to this address?");
+        const auto previous = paymentRecipients();
+        if (QMessageBox::question(this, tr("Payment link"), question,
+                                  QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return false;
+        if (!m_rows->add->isEnabled() || previous != paymentRecipients()) return false;
+        target = i;
+        break;
+    }
+    if (target < 0) {
+        addRecipient();
+        target = m_rows->entries.size() - 1;
+    }
+    const auto& row = m_rows->entries.at(target);
+    PaymentLinks::ClearSenderMessage(row.sender);
+    row.address->setText(address);
+    row.amount->setText(cents > 0 ? RecipientAmount(cents, displaysCents()) : QString{});
+    row.notice->setText(message);
+    row.notice->setVisible(!m_privacy && !message.isEmpty());
+    row.address->setFocus();
+    return true;
 }
 
 void DigiDollarSendWidget::setupNoteSection()
@@ -392,8 +753,9 @@ void DigiDollarSendWidget::setupFeeSection()
     m_feeLabel->setObjectName("feeLabel");
     m_feeLabel->setAlignment(Qt::AlignRight | Qt::AlignTrailing | Qt::AlignVCenter);
     m_feeLabel->setToolTip(tr("Network fee paid in DGB (not deducted from $DD amount)"));
-    m_feeValue = new QLabel("~0.1 DGB", this);
+    m_feeValue = new QLabel(tr("Estimated before confirmation"), this);
     m_feeValue->setObjectName("feeValue");
+    m_feeValue->setWordWrap(true);
     QFont monospaceFont = GUIUtil::fixedPitchFont();
     m_feeValue->setFont(monospaceFont);
     m_feeValue->setToolTip(tr("Estimated network fee paid in DGB from your DGB balance"));
@@ -485,13 +847,13 @@ void DigiDollarSendWidget::connectSignals()
 
 void DigiDollarSendWidget::setWalletModel(WalletModel* model)
 {
-    m_walletModel = model;
-
-    if (m_walletModel) {
-        // Connect wallet model signals
-        updateBalance();
-        // REMOVED: applyTheme() - Let CSS handle all theming
+    if (m_walletModel && m_walletModel != model) {
+        m_coinControl.reset();
+        onClearClicked();
+        updateCoinControlLabels();
     }
+    m_walletModel = model;
+    updateBalance();
 }
 
 void DigiDollarSendWidget::setClientModel(ClientModel* model)
@@ -517,9 +879,10 @@ void DigiDollarSendWidget::updateBalance()
     if (m_walletModel) {
         // Only confirmed DD is spendable. Pending DD, including wallet-created
         // transfer change, must confirm before another DD spend can use it.
-        CAmount balanceCents = m_walletModel->getDigiDollarBalance();
-        m_availableBalance = balanceCents / 100.0; // Convert cents to DD
+        m_rows->available = m_walletModel->getDigiDollarBalance();
+        m_availableBalance = m_rows->available / 100.0; // Convert cents to DD
     } else {
+        m_rows->available = 0;
         m_availableBalance = 0.0;
     }
 
@@ -575,18 +938,15 @@ void DigiDollarSendWidget::updateOraclePrice()
 
 void DigiDollarSendWidget::onAddressChanged()
 {
-    QString address = m_addressEdit->text();
-
     updateAddressValidation();
-
+    updateRecipientRows();
     updateSendButton();
 }
 
 void DigiDollarSendWidget::onAmountChanged()
 {
-    QString amountText = m_amountEdit->text();
-
     // Validate amount format
+    updateRecipientRows();
     updateAmountValidation();
 
     updateUSDEquivalent();
@@ -596,115 +956,46 @@ void DigiDollarSendWidget::onAmountChanged()
 
 void DigiDollarSendWidget::onSendClicked()
 {
-    // PHASE 7.3: Comprehensive input validation with user-friendly messages
-    QString address = m_addressEdit->text().trimmed();
-    QString amountText = m_amountEdit->text().trimmed();
+    if (m_rows->busy) return;
+    QScopedValueRollback<bool> busy(m_rows->busy, true);
+    const auto recipients = paymentRecipients();
+    const auto problem = recipientProblem();
+    if (!problem.isEmpty()) return showError(tr("Invalid payment"), problem);
+    if (!checkWalletState()) return;
+    if (m_privacy) return showWarning(tr("Payment"), tr("Disable privacy mode to review all recipients and amounts."));
+    const CAmount total = paymentTotal();
+    if (!validateBalance()) return showError(tr("Insufficient DigiDollar Balance"), tr("The payment exceeds the spendable balance."));
 
-    // Error: Empty fields
-    if (address.isEmpty()) {
-        showError(tr("Missing Address"),
-                  tr("Please enter a DigiDollar address.\n\nThe recipient's DD address is required to send DigiDollar."));
-        m_addressEdit->setFocus();
-        return;
-    }
-
-    if (amountText.isEmpty()) {
-        showError(tr("Missing Amount"),
-                  tr("Please enter an amount to send.\n\nSpecify how much DigiDollar you want to send (e.g., 100.00)."));
-        m_amountEdit->setFocus();
-        return;
-    }
-
-    // Error: Invalid address format
-    if (!validateAddress()) {
-        showError(tr("Invalid DigiDollar Address"),
-                  tr("The address format is invalid.\n\n"
-                     "Enter a valid DigiDollar address for the active network.\n\n"
-                     "Please check the address and try again."));
-        m_addressEdit->setFocus();
-        return;
-    }
-
-    // Error: Invalid amount format
-    if (!validateAmount()) {
-        showError(tr("Invalid Amount"),
-                  tr("The amount is invalid.\n\n"
-                     "Valid amount format:\n"
-                     "• Positive number\n"
-                     "• Maximum 2 decimal places\n"
-                     "• Between 1.00 $DD and 100,000.00 $DD\n\n"
-                     "Please enter a valid amount."));
-        m_amountEdit->setFocus();
-        return;
-    }
-
-    double amount = amountText.toDouble();
-
-    // Error: Insufficient balance
-    if (!validateBalance()) {
-        showError(tr("Insufficient DigiDollar Balance"),
-                  tr("You don't have enough DigiDollar for this transfer.\n\n"
-                     "Available balance: %1\n"
-                     "Amount to send: %2\n\n"
-                     "Note: Transaction fees are paid in DGB (not $DD).\n\n"
-                     "Please enter a smaller amount or add more $DD to your wallet.")
-                  .arg(formatDDAmount(m_availableBalance))
-                  .arg(formatDDAmount(amount)));
-        m_amountEdit->setFocus();
-        return;
-    }
-
+    std::vector<COutPoint> selected;
     if (m_coinControl && m_coinControl->HasSelected()) {
-        const CAmount amount_cents = static_cast<CAmount>(std::llround(amount * 100));
-        const CAmount selected_amount = selectedDigiDollarAmount();
-        if (selected_amount < amount_cents) {
-            showError(tr("Insufficient Selected DigiDollar Inputs"),
-                      tr("The selected DigiDollar inputs total %1, but this send requires %2.\n\n"
-                         "Select more inputs or clear manual input selection.")
-                          .arg(formatDDAmount(selected_amount / 100.0))
-                          .arg(formatDDAmount(amount)));
-            return;
+        selected = m_coinControl->ListSelected();
+        if (selectedDigiDollarAmount() < total) {
+            return showError(tr("Insufficient Selected DigiDollar Inputs"),
+                             tr("Select more inputs or clear manual input selection."));
         }
     }
 
-    // PHASE 7.3: Wallet state validation
-    if (!checkWalletState()) {
-        return; // Error already displayed by checkWalletState()
-    }
+    auto* const wallet = m_walletModel;
+    const auto* preset = selected.empty() ? nullptr : &selected;
+    CAmount fee{0};
+    const QString error = wallet->planDigiDollarPayment(recipients, fee, preset);
+    if (!error.isEmpty()) return showError(tr("Cannot Send DigiDollar"), error);
+    const QString note = m_noteEdit->text().trimmed();
+    if (!showConfirmationDialog(recipients, total, fee) || wallet != m_walletModel) return;
 
-    std::vector<COutPoint> selected_inputs;
-    const std::vector<COutPoint>* preset_inputs = nullptr;
-    if (m_coinControl && m_coinControl->HasSelected()) {
-        selected_inputs = m_coinControl->ListSelected();
-        preset_inputs = &selected_inputs;
+    WalletModel::UnlockContext ctx(wallet->requestUnlock());
+    if (!ctx.isValid() || wallet != m_walletModel) return;
+    // The modal dialogs process events. Only submit the exact reviewed snapshot.
+    if (paymentRecipients() != recipients || note != m_noteEdit->text().trimmed() ||
+        selected != (m_coinControl ? m_coinControl->ListSelected() : std::vector<COutPoint>{})) {
+        return showError(tr("Payment changed"), tr("Review the payment again."));
     }
-    const QString transfer_error = m_walletModel->getDigiDollarTransferError(
-        address, static_cast<CAmount>(std::llround(amount * 100)), preset_inputs);
-    if (!transfer_error.isEmpty()) {
-        showError(tr("Cannot Send DigiDollar"), transfer_error);
-        return;
-    }
-
-    // PHASE 7.2: Enhanced confirmation dialog with fee display
-    if (!showConfirmationDialog(address, amount)) {
-        return; // User cancelled
-    }
-
-    // Unlock wallet if encrypted — UnlockContext MUST stay in scope through executeTransfer()
-    WalletModel::UnlockContext ctx(m_walletModel->requestUnlock());
-    if (!ctx.isValid()) {
-        // User cancelled the unlock dialog
-        return;
-    }
-
-    // PHASE 7.3: Execute transfer with progress indicator
-    executeTransfer(address, amount);
+    executeTransfer(recipients, total, fee, note, preset);
 }
 
 void DigiDollarSendWidget::onClearClicked()
 {
-    m_addressEdit->clear();
-    m_amountEdit->clear();
+    setPaymentRecipients({});
     if (m_noteEdit) m_noteEdit->clear();
     onAddressChanged();
     onAmountChanged();
@@ -712,18 +1003,44 @@ void DigiDollarSendWidget::onClearClicked()
 
 void DigiDollarSendWidget::onUseAvailableBalanceClicked()
 {
-    // FIXED: Fees are paid in DGB, not DD!
-    // Users can send their ENTIRE DD balance without any deduction
-    if (m_availableBalance > 0) {
-        // Set amount to full available balance (fees are paid separately in DGB)
-        m_amountEdit->setText(QString::number(m_availableBalance, 'f', 2));
-        onAmountChanged();
+    useRemainingBalance(0);
+}
+
+void DigiDollarSendWidget::useRemainingBalance(int index)
+{
+    CAmount available = m_coinControl && m_coinControl->HasSelected()
+        ? selectedDigiDollarAmount() : m_rows->available;
+    const auto recipients = paymentRecipients();
+    for (int i = 0; i < recipients.size(); ++i) {
+        if (i == index) continue;
+        if (recipients.at(i).second == 0) return showWarning(tr("Payment"), tr("Enter the other amounts first."));
+        available -= recipients.at(i).second;
     }
+    if (available < DigiDollar::MIN_PAYMENT_CENTS || available > DigiDollar::MAX_DD_RPC_AMOUNT_CENTS) {
+        return showWarning(tr("Payment"), tr("The remaining balance is outside the limits for one recipient."));
+    }
+    m_rows->entries.at(index).amount->setText(RecipientAmount(available, displaysCents()));
+}
+
+bool DigiDollarSendWidget::handleInvoiceLink(const QString& uri)
+{
+    const auto invoice = PaymentLinks::ParseDigiDollar(uri);
+    if (!invoice || m_rows->busy || !m_addressEdit->isEnabled()) return false;
+    QStringList details;
+    if (!invoice->label.empty()) details.push_back(tr("Label: %1").arg(QString::fromStdString(invoice->label)));
+    if (!invoice->message.empty()) details.push_back(tr("Message: %1").arg(QString::fromStdString(invoice->message)));
+    QScopedValueRollback<bool> busy(m_rows->busy, true);
+    return insertInvoice(QString::fromStdString(invoice->address), invoice->amount_cents.value_or(0), details.join(QLatin1Char('\n')));
 }
 
 void DigiDollarSendWidget::onPasteAddressClicked()
 {
-    m_addressEdit->setText(QApplication::clipboard()->text());
+    const QString text = QApplication::clipboard()->text().trimmed();
+    if (text.contains(':')) {
+        Q_EMIT paymentLinkPasted(text);
+        return;
+    }
+    m_addressEdit->setText(text);
     onAddressChanged();
 }
 
@@ -748,7 +1065,7 @@ void DigiDollarSendWidget::onAddressBookClicked()
 
 void DigiDollarSendWidget::updateSendButton()
 {
-    bool addressValid = validateAddress();
+    bool addressValid = validateAddress() && recipientProblem().isEmpty();
     bool amountValid = validateAmount();
     bool balanceValid = validateBalance();
 
@@ -757,32 +1074,13 @@ void DigiDollarSendWidget::updateSendButton()
 
 void DigiDollarSendWidget::updateUSDEquivalent()
 {
-    QString amountText = m_amountEdit->text();
-    if (!amountText.isEmpty()) {
-        double amount = amountText.toDouble();
-        double usdValue = amount * 1.0; // DD should be pegged to $1
-        m_usdEquivalentValue->setText(formatUSDAmount(usdValue));
-    } else {
-        m_usdEquivalentValue->setText("0.00 $USD");
-    }
-    // REMOVED: All programmatic styling - Let CSS handle theming
+    m_usdEquivalentValue->setText(m_privacy ? maskValue(formatUSDAmount(0)) : formatUSDAmount(paymentTotal() / 100.0));
 }
 
 void DigiDollarSendWidget::updateFeeDisplay()
 {
-    // FIXED: Display fee in DGB, not DD
-    // Fee is paid from DGB balance, not deducted from DD amount
-    m_feeValue->setText(QString("~0.1 DGB"));
-
-    QString amountText = m_amountEdit->text();
-    if (!amountText.isEmpty()) {
-        double amount = amountText.toDouble();
-        // Total DD sent equals the amount entered (fees don't reduce DD amount)
-        m_totalValue->setText(formatDDAmount(amount));
-    } else {
-        m_totalValue->setText(formatDDAmount(0));
-    }
-
+    m_feeValue->setText(tr("Estimated before confirmation"));
+    m_totalValue->setText(m_privacy ? maskValue(formatDDAmount(0)) : formatDDAmount(paymentTotal() / 100.0));
 }
 
 bool DigiDollarSendWidget::validateAddress() const
@@ -795,31 +1093,18 @@ bool DigiDollarSendWidget::validateAddress() const
 
 bool DigiDollarSendWidget::validateAmount() const
 {
-    QString amountText = m_amountEdit->text();
-    if (amountText.isEmpty()) return false;
-
-    int pos = 0;
-    QString amountCopy = amountText;
-    return m_amountValidator->validate(amountCopy, pos) == QValidator::Acceptable;
+    return paymentRecipients().first().second > 0;
 }
 
 bool DigiDollarSendWidget::validateBalance() const
 {
-    QString amountText = m_amountEdit->text();
-    if (amountText.isEmpty()) return true; // Empty is valid for enabling/disabling
-
-    double amount = amountText.toDouble();
-    // FIXED: Fees are paid in DGB, not DD!
-    // Only check if the DD amount is available, don't add fee to the check
-    bool valid = amount <= m_availableBalance && amount > 0;
-
-    // Note: Cannot call updateAmountValidation() from const method
-
-    return valid;
+    const CAmount cents = paymentTotal();
+    return cents > 0 && cents <= m_rows->available;
 }
 
 QString DigiDollarSendWidget::formatDDAmount(double amount) const
 {
+    if (displaysCents()) return tr("%1 DD cents").arg(static_cast<qint64>(std::llround(amount * 100)));
     return QString::number(amount, 'f', 2) + " $DD";
 }
 
@@ -882,139 +1167,51 @@ bool DigiDollarSendWidget::checkWalletState()
     return true;
 }
 
-// PHASE 7.2: Enhanced confirmation dialog with 3-second countdown
-// This matches the DGB send confirmation flow exactly
-bool DigiDollarSendWidget::showConfirmationDialog(const QString& address, double amount)
+bool DigiDollarSendWidget::showConfirmationDialog(const WalletModel::DigiDollarRecipients& recipients,
+                                                 CAmount total, CAmount fee)
 {
-    double usdEquivalent = amount * 1.0; // DD should be pegged to $1
-
-    // Create confirmation title - matches DGB "Confirm send coins"
-    QString title = tr("Confirm send DigiDollar");
-
-    // Build confirmation message following DGB format exactly
-    QString question_string;
-
-    // Main question - matches DGB
-    question_string.append(tr("Do you want to send this DigiDollar transaction?"));
-    question_string.append("<br /><span style='font-size:10pt;'>");
-    question_string.append(tr("Please, review your transaction."));
-    question_string.append("</span>%1");
-
+    QStringList lines;
+    for (const auto& [address, cents] : recipients) {
+        lines << tr("%1 to %2").arg(formatDDAmount(cents / 100.0).toHtmlEscaped(), address.toHtmlEscaped());
+    }
+    QString text = tr("Do you want to send this DigiDollar transaction?");
+    text += "<br />" + tr("From wallet: %1").arg(m_walletModel->getDisplayName().toHtmlEscaped());
+    text += "<hr />" + lines.join("<br />");
     if (m_coinControl && m_coinControl->HasSelected()) {
-        const int selected_count = static_cast<int>(m_coinControl->ListSelected().size());
-        const CAmount selected_amount = selectedDigiDollarAmount();
-        question_string.append("<hr /><b>");
-        question_string.append(tr("Selected $DD inputs"));
-        question_string.append("</b>: ");
-        question_string.append(tr("%1 input(s), %2 selected")
-            .arg(selected_count)
-            .arg(formatDDAmount(selected_amount / 100.0)));
+        text += "<hr />" + tr("%1 input(s), %2 selected")
+            .arg(static_cast<int>(m_coinControl->ListSelected().size()))
+            .arg(formatDDAmount(selectedDigiDollarAmount() / 100.0));
     }
-
-    // Transaction fee section - matches DGB format exactly
-    question_string.append("<hr /><b>");
-    question_string.append(tr("Transaction fee"));
-    question_string.append("</b>");
-
-    // Append fee estimate - note: DD transactions are similar size to DGB, ~0.1 DGB fee
-    question_string.append(" (~250 vB): ");
-
-    // Fee value in red bold - matches DGB styling exactly
-    question_string.append("<span style='color:#aa0000; font-weight:bold;'>");
-    question_string.append("~0.1 DGB");
-    question_string.append("</span><br />");
-
-    // Total amount section - matches DGB format
-    question_string.append("<hr />");
-    question_string.append(QString("<b>%1</b>: <b>%2</b>").arg(tr("Total Amount"))
-        .arg(formatDDAmount(amount)));
-
-    // USD equivalent as alternative unit - matches DGB's "or" format
-    question_string.append(QString("<br /><span style='font-size:10pt; font-weight:normal;'>(=%1)</span>")
-        .arg(formatUSDAmount(usdEquivalent)));
-
-    // Recipient details - formatted to match DGB's recipient format
-    QString recipientElement;
-    recipientElement.append(tr("%1 to %2").arg(formatDDAmount(amount), address));
-
-    // Insert recipient details into placeholder
-    question_string = question_string.arg("<br /><br />" + recipientElement);
-
-    // Informative text - empty for single recipient like DGB
-    QString informative_text = "";
-
-    // Create confirmation dialog with 3-second countdown - matches DGB exactly
-    auto confirmationDialog = new DDSendConfirmationDialog(
-        title,
-        question_string,
-        informative_text,
-        DD_SEND_CONFIRM_DELAY,
-        this
-    );
-    confirmationDialog->setAttribute(Qt::WA_DeleteOnClose);
-
-    int result = confirmationDialog->exec();
-
-    if (result == QMessageBox::Yes) {
-        LogPrint(BCLog::DIGIDOLLAR, "DigiDollar: User confirmed transfer of %f DD to %s after 3-second review\n",
-                  amount, address.toStdString());
-        return true;
-    } else {
-        LogPrint(BCLog::DIGIDOLLAR, "DigiDollar: User cancelled transfer\n");
-        return false;
-    }
+    text += "<hr />" + tr("Estimated network fee: %1").arg(DigiByteUnits::formatWithUnit(DigiByteUnits::Unit::DGB, fee));
+    text += "<br /><b>" + tr("Total Amount: %1").arg(formatDDAmount(total / 100.0)) + "</b>";
+    text += "<br />" + formatUSDAmount(total / 100.0);
+    DDSendConfirmationDialog dialog(tr("Confirm send DigiDollar"), text, {}, DD_SEND_CONFIRM_DELAY, this);
+    return dialog.exec() == QMessageBox::Yes;
 }
 
-// PHASE 7.3: Execute transfer with progress indicator and error handling
-void DigiDollarSendWidget::executeTransfer(const QString& address, double amount)
+void DigiDollarSendWidget::executeTransfer(const WalletModel::DigiDollarRecipients& recipients, CAmount total, CAmount max_fee,
+                                         const QString& note, const std::vector<COutPoint>* preset_inputs)
 {
-    // Show progress dialog
-    QProgressDialog progress(tr("Sending DigiDollar..."),
-                            tr("Cancel"), 0, 0, this);
+    QProgressDialog progress(tr("Sending DigiDollar..."), {}, 0, 0, this);
     progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(0); // Show immediately
-    progress.setCancelButton(nullptr); // No cancel during transfer
+    progress.setMinimumDuration(0);
+    progress.setCancelButton(nullptr);
     progress.show();
-    QApplication::processEvents(); // Force update
-
-    // Disable UI during transfer
+    setRecipientControlsEnabled(false);
     m_sendButton->setEnabled(false);
-    m_addressEdit->setEnabled(false);
-    m_amountEdit->setEnabled(false);
-    m_clearButton->setEnabled(false);
-    m_useAvailableBalanceButton->setEnabled(false);
-
-    CAmount amountCents = static_cast<CAmount>(std::llround(amount * 100));
-    QString note = m_noteEdit ? m_noteEdit->text().trimmed() : QString();
-
-    std::vector<COutPoint> selectedInputs;
-    const std::vector<COutPoint>* presetInputs = nullptr;
-    if (m_coinControl && m_coinControl->HasSelected()) {
-        selectedInputs = m_coinControl->ListSelected();
-        presetInputs = &selectedInputs;
-    }
-    WalletModel::DigiDollarSendResult result = m_walletModel->sendDigiDollar(address, amountCents, note, presetInputs);
-
-    // Close progress dialog
+    const auto result = m_walletModel->sendDigiDollarPayment(recipients, note, preset_inputs, max_fee);
     progress.close();
-
-    // Re-enable UI
-    m_sendButton->setEnabled(true);
-    m_addressEdit->setEnabled(true);
-    m_amountEdit->setEnabled(true);
-    m_clearButton->setEnabled(true);
-    m_useAvailableBalanceButton->setEnabled(true);
-
-    // Handle result
+    setRecipientControlsEnabled(true);
     if (result.status == WalletModel::OK) {
-        // Success!
-        showSuccess(result.txid, amount);
+        showSuccess(result.txid, total / 100.0);
+        if (m_coinControl) m_coinControl->UnSelectAll();
         onClearClicked();
-        updateBalance(); // Refresh balance display
+        updateCoinControlLabels();
+        updateBalance();
     } else {
-        // Error occurred - map to user-friendly message
         showBackendError(static_cast<int>(result.status), result.reasonFailed);
     }
+    updateSendButton();
 }
 
 // PHASE 7.3: Success notification
@@ -1092,7 +1289,10 @@ void DigiDollarSendWidget::showBackendError(int status, const QString& reasonFai
         errorTitle = tr("Transaction Failed");
 
         // Parse specific error types
-        if (reasonFailed.contains("locked", Qt::CaseInsensitive)) {
+        if (reasonFailed.contains("fee increased", Qt::CaseInsensitive)) {
+            errorTitle = tr("Payment changed");
+            errorMessage = tr("The DGB network fee increased. Review the payment again.");
+        } else if (reasonFailed.contains("locked", Qt::CaseInsensitive)) {
             errorMessage = tr(
                 "Your wallet is locked.\n\n"
                 "Please unlock your wallet to send DigiDollar.\n\n"
@@ -1184,41 +1384,29 @@ void DigiDollarSendWidget::updateAddressValidation()
 
 QString DigiDollarSendWidget::amountProblem() const
 {
-    const QString amountText = m_amountEdit->text().trimmed();
-    if (amountText.isEmpty()) {
-        return QString();
+    const QString text = m_amountEdit->text();
+    if (text.isEmpty()) return {};
+    const auto parsed = ParseRecipientAmount(text, displaysCents());
+    if (parsed.error == DigiDollar::DDAmountError::TOO_LARGE) {
+        return tr("The most you can send to one recipient is %1.").arg(formatDDAmount(DD_SEND_MAX_DOLLARS));
     }
-
-    bool parsed = false;
-    const double amount = amountText.toDouble(&parsed);
-    if (!parsed) {
-        return tr("Enter the amount in $DD, for example 25.00.");
+    if (!parsed.ok()) {
+        return displaysCents() ? tr("Enter a whole number of DD cents.") : tr("Enter the amount in $DD, for example 25.00.");
     }
-
-    const int decimalPoint = amountText.indexOf(QLatin1Char('.'));
-    if (decimalPoint >= 0 && amountText.length() - decimalPoint - 1 > DD_SEND_DECIMAL_PLACES) {
-        return tr("DigiDollar goes down to cents, so use at most two decimal places.");
-    }
-    if (amount < DD_SEND_MIN_DOLLARS) {
+    if (parsed.cents < DigiDollar::MIN_PAYMENT_CENTS) {
         return tr("The smallest amount you can send is %1.").arg(formatDDAmount(DD_SEND_MIN_DOLLARS));
     }
-    if (amount > DD_SEND_MAX_DOLLARS) {
-        return tr("The most you can send in one transfer is %1.").arg(formatDDAmount(DD_SEND_MAX_DOLLARS));
-    }
-    if (amount > m_availableBalance) {
-        // Privacy mode hides the balance everywhere else on this form, so it
-        // must stay hidden here too.
+    if (!validateBalance()) {
         const QString available = m_privacy ? maskValue(formatDDAmount(0)) : formatDDAmount(m_availableBalance);
         return tr("You only have %1 to send.").arg(available);
     }
-    return QString();
+    return {};
 }
 
 void DigiDollarSendWidget::updateAmountValidation()
 {
     QString amountText = m_amountEdit->text();
     const QPalette palette = this->palette();
-    QString midColor = palette.color(QPalette::WindowText).name();
     const bool isDarkTheme = palette.color(QPalette::Window).lightness() < 128;
 
     QString successColor = isDarkTheme ? "#8fe3b1" : "#147a42";
@@ -1233,7 +1421,7 @@ void DigiDollarSendWidget::updateAmountValidation()
         m_amountValidationLabel->setText(tr("Enter an amount between %1 and %2")
                                              .arg(formatDDAmount(DD_SEND_MIN_DOLLARS))
                                              .arg(formatDDAmount(DD_SEND_MAX_DOLLARS)));
-        m_amountValidationLabel->setStyleSheet(QString("QLabel { color: %1; font-size: 11px; }").arg(midColor));
+        m_amountValidationLabel->setStyleSheet("QLabel { font-size: 11px; }");
         return;
     }
 
@@ -1439,7 +1627,7 @@ void DigiDollarSendWidget::updateCoinControlLabels()
     }
 
     if (m_coinControlAmountLabel) {
-        m_coinControlAmountLabel->setText(tr("Amount: %1").arg(formatDDAmount(selectedAmount / 100.0)));
+        m_coinControlAmountLabel->setText(tr("Amount: %1").arg(m_privacy ? maskValue(formatDDAmount(0)) : formatDDAmount(selectedAmount / 100.0)));
         m_coinControlAmountLabel->setVisible(true);
     }
 
@@ -1492,10 +1680,18 @@ QString DigiDollarSendWidget::successMessageForTesting(const QString& txid, doub
 void DigiDollarSendWidget::setPrivacy(bool privacy)
 {
     m_privacy = privacy;
+    for (const auto& row : m_rows->entries) {
+        row.address->setEchoMode(privacy ? QLineEdit::Password : QLineEdit::Normal);
+        row.amount->setEchoMode(privacy ? QLineEdit::Password : QLineEdit::Normal);
+        row.notice->setVisible(!privacy && !row.notice->text().isEmpty());
+        row.sender->setVisible(!privacy);
+    }
+    m_noteEdit->setEchoMode(privacy ? QLineEdit::Password : QLineEdit::Normal);
+    updateCoinControlLabels();
     updateBalance();
     if (m_privacy) {
         m_usdEquivalentValue->setText(maskValue(formatUSDAmount(0)));
-        m_feeValue->setText(maskValue(QString("~0.1 DGB")));
+        m_feeValue->setText(tr("Estimated before confirmation"));
         m_totalValue->setText(maskValue(formatDDAmount(0)));
     } else {
         updateUSDEquivalent();

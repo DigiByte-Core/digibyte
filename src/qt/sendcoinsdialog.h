@@ -27,6 +27,7 @@ namespace Ui {
 }
 
 QT_BEGIN_NAMESPACE
+class QLineEdit;
 class QUrl;
 QT_END_NAMESPACE
 
@@ -41,13 +42,14 @@ public:
 
     void setClientModel(ClientModel *clientModel);
     void setModel(WalletModel *model);
+    void setPrivacy(bool privacy);
 
     /** Set up the tab chain manually, as Qt messes up the tab chain by default in some cases (issue https://bugreports.qt-project.org/browse/QTBUG-10907).
      */
     QWidget *setupTabChain(QWidget *prev);
 
     void setAddress(const QString &address);
-    void pasteEntry(const SendCoinsRecipient &rv);
+    bool pasteEntry(const SendCoinsRecipient &rv);
     bool handlePaymentRequest(const SendCoinsRecipient &recipient);
 
     // Only used for testing-purposes
@@ -62,10 +64,13 @@ public Q_SLOTS:
     void setBalance(const interfaces::WalletBalances& balances);
 
 Q_SIGNALS:
+    void paymentLinkPasted(const QString& uri);
     void coinsSent(const uint256& txid);
 
 private:
     Ui::SendCoinsDialog *ui;
+    QLineEdit* m_local_note{nullptr};
+    bool m_privacy{false};
     ClientModel* clientModel{nullptr};
     WalletModel* model{nullptr};
     std::unique_ptr<wallet::CCoinControl> m_coin_control;

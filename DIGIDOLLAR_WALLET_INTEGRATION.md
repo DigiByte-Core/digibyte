@@ -772,6 +772,21 @@ Registered in `RegisterDigiDollarRPCCommands()` at `src/rpc/digidollar.cpp`:
 
 ### Qt GUI integration
 
+See [payment links](doc/payment-links.md) for the URI format, saved requests,
+QR codes and the distinction between shared messages and local notes.
+
+The Qt wallet routes a `digidollar:` link to the current wallet through
+`WalletFrame` and `WalletView`. `DigiDollarTab::handleInvoiceLink` checks
+activation before the send widget imports the request. Each link supplies one
+recipient. Manual entries and imported requests share the same send path.
+
+`WalletModel::DigiDollarRecipients` pairs each address with an integer amount
+in DD cents. The widget calls `planDigiDollarPayment` for the whole list
+before confirmation. After confirmation and unlock, it checks that the wallet,
+recipients, local note and selected DD inputs still match the draft.
+`sendDigiDollarPayment` passes the list to `TransferDigiDollarMany` in one
+call, including for a single recipient.
+
 DigiByte Core ships a DD lifecycle tab plus Qt widgets/dialogs/helpers: `digidollartab`, `digidollaroverviewwidget`, `digidollarsendwidget`, `digidollarreceivewidget`, `digidollarmintwidget`, `digidollarredeemwidget`, `digidollarpositionswidget`, `digidollartransactionswidget`, `digidollarcoincontroldialog`, `digidollarreceiverequest`, `ddaddressbookpage`, and `digidollar_qt_translate`. `DigiDollarTab` exposes the tabs `$DD Overview`, `Send $DD`, `Receive $DD`, `Mint $DD`, `Redeem $DD`, `$DD Vault`, and `$DD Transactions`, with an activation overlay until the buried DigiDollar height is reached. The Qt mint flow uses an HD-derived owner key and the wallet capability checks described above. Key storage is requested before wallet commit; that sequence alone does not establish durable recovery. See `REPO_MAP_DIGIDOLLAR.md` (Qt GUI section) for individual widget responsibilities.
 
 #### Qt mint reject-reason translation (`DD-FA-DOC-010`)

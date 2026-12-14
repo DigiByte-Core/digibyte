@@ -31,8 +31,7 @@ public:
 
     void setModel(WalletModel *model);
     void setInfo(const SendCoinsRecipient &info);
-    /** Test hook for save-failure handling without opening a file dialog. */
-    QString saveQRImageForTesting(const QString& fileName) const;
+    static QString paymentLink(const SendCoinsRecipient& info, bool check_network = true);
 
 private Q_SLOTS:
     void onCopyURIClicked();
@@ -47,7 +46,6 @@ private:
     void updateUriContent();
     QString formatDDAmount(CAmount amount) const;
     QString formatDDURI(const SendCoinsRecipient &info) const;
-    bool saveQRImageToFile(const QString& fileName, QString& error) const;
 
     // UI Components
     QLabel* m_titleLabel;

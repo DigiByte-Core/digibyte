@@ -10,9 +10,13 @@
 #include <QDrag>
 #include <QFontDatabase>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QSaveFile>
+
+#include <algorithm>
 
 #if defined(HAVE_CONFIG_H)
 #include <config/digibyte-config.h> /* for USE_QRCODE */
@@ -32,12 +36,17 @@ QRImageWidget::QRImageWidget(QWidget* parent)
 
 bool QRImageWidget::setQR(const QString& data, const QString& text)
 {
+    return setQR(data, text, MAX_URI_LENGTH);
+}
+
+bool QRImageWidget::setQR(const QString& data, const QString& text, int max_uri_length)
+{
 #ifdef USE_QRCODE
     setText("");
     if (data.isEmpty()) return false;
 
     // limit length
-    if (data.length() > MAX_URI_LENGTH) {
+    if (data.length() > max_uri_length) {
         setText(tr("Resulting URI too long, try to reduce the text for label / message."));
         return false;
     }
@@ -60,26 +69,32 @@ bool QRImageWidget::setQR(const QString& data, const QString& text)
     }
     QRcode_free(code);
 
-    const int qr_image_size = QR_IMAGE_SIZE + (text.isEmpty() ? 0 : 2 * QR_IMAGE_MARGIN);
+    // Standalone messages can contain several UTF-8 bytes per character.
+    // Scale whole modules, including the four-module quiet zone on every side.
+    if (text.isEmpty()) {
+        const int scale = std::max(4, (QR_IMAGE_SIZE + qrImage.width() - 1) / qrImage.width());
+        setPixmap(QPixmap::fromImage(qrImage.scaled(qrImage.size() * scale)));
+        return true;
+    }
+
+    const int qr_image_size = QR_IMAGE_SIZE + 2 * QR_IMAGE_MARGIN;
     QImage qrAddrImage(qr_image_size, qr_image_size, QImage::Format_RGB32);
     qrAddrImage.fill(0xffffff);
     {
         QPainter painter(&qrAddrImage);
         painter.drawImage(QR_IMAGE_MARGIN, 0, qrImage.scaled(QR_IMAGE_SIZE, QR_IMAGE_SIZE));
 
-        if (!text.isEmpty()) {
-            QRect paddedRect = qrAddrImage.rect();
-            paddedRect.setHeight(QR_IMAGE_SIZE + QR_IMAGE_TEXT_MARGIN);
+        QRect paddedRect = qrAddrImage.rect();
+        paddedRect.setHeight(QR_IMAGE_SIZE + QR_IMAGE_TEXT_MARGIN);
 
-            QFont font = GUIUtil::fixedPitchFont();
-            font.setStretch(QFont::SemiCondensed);
-            font.setLetterSpacing(QFont::AbsoluteSpacing, 1);
-            const qreal font_size = GUIUtil::calculateIdealFontSize(paddedRect.width() - 2 * QR_IMAGE_TEXT_MARGIN, text, font);
-            font.setPointSizeF(font_size);
+        QFont font = GUIUtil::fixedPitchFont();
+        font.setStretch(QFont::SemiCondensed);
+        font.setLetterSpacing(QFont::AbsoluteSpacing, 1);
+        const qreal font_size = GUIUtil::calculateIdealFontSize(paddedRect.width() - 2 * QR_IMAGE_TEXT_MARGIN, text, font);
+        font.setPointSizeF(font_size);
 
-            painter.setFont(font);
-            painter.drawText(paddedRect, Qt::AlignBottom | Qt::AlignCenter, text);
-        }
+        painter.setFont(font);
+        painter.drawText(paddedRect, Qt::AlignBottom | Qt::AlignCenter, text);
     }
 
     setPixmap(QPixmap::fromImage(qrAddrImage));
@@ -120,10 +135,21 @@ void QRImageWidget::saveImage()
         /*: Expanded name of the PNG file format.
             See: https://en.wikipedia.org/wiki/Portable_Network_Graphics. */
         tr("PNG Image") + QLatin1String(" (*.png)"), nullptr);
-    if (!fn.isEmpty())
-    {
-        exportImage().save(fn);
-    }
+    saveImageToFile(fn);
+}
+
+bool QRImageWidget::saveImageToFile(const QString& fileName)
+{
+    if (fileName.isEmpty()) return false;
+    QSaveFile file(fileName);
+    if (file.open(QIODevice::WriteOnly) && exportImage().save(&file, "PNG") && file.commit()) return true;
+
+    QMessageBox warning(QMessageBox::Warning, tr("QR Code Save Failed"),
+                        tr("Failed to save QR code to:\n%1\n\nCheck the file name and write permissions.").arg(fileName),
+                        QMessageBox::Ok, this);
+    warning.setTextFormat(Qt::PlainText);
+    warning.exec();
+    return false;
 }
 
 void QRImageWidget::copyImage()

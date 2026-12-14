@@ -16,9 +16,12 @@
 #include <interfaces/wallet.h>
 #include <support/allocators/secure.h>
 
+#include <optional>
 #include <vector>
 
+#include <QList>
 #include <QObject>
+#include <QPair>
 
 enum class OutputType;
 
@@ -103,7 +106,7 @@ public:
     SendCoinsReturn prepareTransaction(WalletModelTransaction &transaction, const wallet::CCoinControl& coinControl);
 
     // Send coins to a list of recipients
-    void sendCoins(WalletModelTransaction& transaction);
+    void sendCoins(WalletModelTransaction& transaction, const QString& local_note = {});
 
     // Wallet encryption
     bool setWalletEncrypted(const SecureString& passphrase);
@@ -189,6 +192,13 @@ public:
         QString txid;
         QString reasonFailed;
     };
+
+    using DigiDollarRecipients = QList<QPair<QString, qint64>>; //!< Address and integer cents per output
+    QString planDigiDollarPayment(const DigiDollarRecipients& recipients, CAmount& estimated_fee,
+                                 const std::vector<COutPoint>* preset_dd_inputs = nullptr) const;
+    DigiDollarSendResult sendDigiDollarPayment(const DigiDollarRecipients& recipients, const QString& comment,
+                                              const std::vector<COutPoint>* preset_dd_inputs = nullptr,
+                                              std::optional<CAmount> max_fee = std::nullopt);
 
     //! Check the actual DigiDollar input selection without creating or sending a transaction.
     QString getDigiDollarTransferError(const QString& address, CAmount amount,

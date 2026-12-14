@@ -47,6 +47,7 @@ public:
     WalletModel* getWalletModel() const noexcept { return walletModel; }
 
     bool handlePaymentRequest(const SendCoinsRecipient& recipient);
+    bool handleDigiDollarInvoice(const QString& uri);
 
     void showOutOfSyncWarning(bool fShow);
 
@@ -115,6 +116,7 @@ private Q_SLOTS:
     void disableTransactionView(bool disable);
 
 Q_SIGNALS:
+    void paymentLinkPasted(const QString& uri);
     void setPrivacy(bool privacy);
     void transactionClicked();
     void coinsSent();

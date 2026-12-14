@@ -42,12 +42,14 @@ public:
     void setWalletModel(WalletModel* model);
     void setClientModel(ClientModel* model);
     void updateView();
+    bool handleInvoiceLink(const QString& uri);
 
     /** Show incoming DigiDollar transaction notification */
     void incomingDDTransaction(const QString& date, const QString& amount,
                                const QString& type, const QString& address);
 
 Q_SIGNALS:
+    void paymentLinkPasted(const QString& uri);
     /** Fired when a message should be reported to the user */
     void message(const QString &title, const QString &message, unsigned int style);
 

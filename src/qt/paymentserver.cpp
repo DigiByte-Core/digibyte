@@ -11,6 +11,7 @@
 #include <qt/digibyteunits.h>
 #include <qt/guiutil.h>
 #include <qt/optionsmodel.h>
+#include <qt/paymentlink.h>
 
 #include <chainparams.h>
 #include <util/chaintype.h>
@@ -63,7 +64,7 @@ static QString ipcServerName()
 // the main GUI window is up and ready to ask the user
 // to send payment.
 
-static QSet<QString> savedPaymentRequests;
+static QStringList savedPaymentRequests;
 
 //
 // Sending to the server is done synchronously, at startup.
@@ -79,7 +80,11 @@ void PaymentServer::ipcParseCommandLine(int argc, char* argv[])
     for (int i = 1; i < argc; i++)
     {
         QString arg(argv[i]);
-        if (arg.startsWith("-")) continue;
+        if (arg.startsWith("-") || savedPaymentRequests.contains(arg)) continue;
+        if (PaymentLinks::IsDigiDollar(arg)) {
+            savedPaymentRequests.append(arg);
+            continue;
+        }
 
         // If the digibyte: URI contains a payment request, we are not able to detect the
         // network as that would require fetching and parsing the payment request.
@@ -87,11 +92,10 @@ void PaymentServer::ipcParseCommandLine(int argc, char* argv[])
         // will start a mainnet instance and throw a "wrong network" error.
         if (arg.startsWith(DIGIBYTE_IPC_PREFIX, Qt::CaseInsensitive)) // digibyte: URI
         {
-            if (savedPaymentRequests.contains(arg)) continue;
-            savedPaymentRequests.insert(arg);
+            savedPaymentRequests.append(arg);
 
             SendCoinsRecipient r;
-            if (GUIUtil::parseDigiByteURI(arg, &r) && !r.address.isEmpty())
+            if (PaymentLinks::ParseDigiByte(arg, r) && !r.address.isEmpty())
             {
                 auto tempChainParams = CreateChainParams(gArgs, ChainType::MAIN);
 
@@ -148,21 +152,20 @@ bool PaymentServer::ipcSendCommandLine()
 }
 
 PaymentServer::PaymentServer(QObject* parent, bool startLocalServer)
-    : QObject(parent), saveURIs(true), uriServer(nullptr), optionsModel(nullptr)
+    : QObject(parent)
 {
+    m_pending.swap(savedPaymentRequests);
     // Install global event filter to catch QFileOpenEvents
     // on Mac: sent when you click digibyte: links
     // other OSes: helpful when dealing with payment request files
     if (parent)
         parent->installEventFilter(this);
 
-    QString name = ipcServerName();
-
-    // Clean up old socket leftover from a crash:
-    QLocalServer::removeServer(name);
-
     if (startLocalServer)
     {
+        const QString name = ipcServerName();
+        // Clean up an old socket left over from a crash.
+        QLocalServer::removeServer(name);
         uriServer = new QLocalServer(this);
 
         if (!uriServer->listen(name)) {
@@ -185,10 +188,13 @@ bool PaymentServer::eventFilter(QObject *object, QEvent *event)
 {
     if (event->type() == QEvent::FileOpen) {
         QFileOpenEvent *fileEvent = static_cast<QFileOpenEvent*>(event);
-        if (!fileEvent->file().isEmpty())
+        const QUrl url = fileEvent->url();
+        if (url.scheme() == QStringLiteral("digidollar") || url.scheme() == QStringLiteral("digibyte"))
+            handleURIOrFile(url.toString(QUrl::FullyEncoded));
+        else if (!fileEvent->file().isEmpty())
             handleURIOrFile(fileEvent->file());
-        else if (!fileEvent->url().isEmpty())
-            handleURIOrFile(fileEvent->url().toString());
+        else if (!url.isEmpty())
+            handleURIOrFile(url.toString());
 
         return true;
     }
@@ -198,19 +204,47 @@ bool PaymentServer::eventFilter(QObject *object, QEvent *event)
 
 void PaymentServer::uiReady()
 {
-    saveURIs = false;
-    for (const QString& s : savedPaymentRequests)
-    {
-        handleURIOrFile(s);
-    }
-    savedPaymentRequests.clear();
+    if (m_state != State::LOADING) return;
+    m_state = State::READY;
+    deliverPending();
+}
+
+void PaymentServer::stop()
+{
+    m_state = State::STOPPED;
+    m_pending.clear();
+    if (uriServer) uriServer->close();
 }
 
 void PaymentServer::handleURIOrFile(const QString& s)
 {
-    if (saveURIs)
-    {
-        savedPaymentRequests.insert(s);
+    if (m_state == State::STOPPED || m_pending.contains(s)) return;
+    m_pending.append(s);
+    if (m_state == State::READY && m_pending.size() == 1) deliverPending();
+}
+
+void PaymentServer::deliverPending()
+{
+    // Keep the current request queued while a modal dialog can deliver more events.
+    while (!m_pending.isEmpty()) {
+        const QString request = m_pending.first();
+        processRequest(request);
+        if (m_state == State::STOPPED) return;
+        m_pending.removeFirst();
+    }
+}
+
+void PaymentServer::processRequest(const QString& s)
+{
+    if (PaymentLinks::IsDigiDollar(s)) {
+        const auto invoice = PaymentLinks::ParseDigiDollar(s);
+        const auto canonical = invoice ? DigiDollar::FormatPaymentLink(*invoice) : std::nullopt;
+        if (canonical) {
+            Q_EMIT receivedDigiDollarInvoice(QString::fromStdString(*canonical));
+        } else {
+            Q_EMIT message(tr("URI handling"), tr("Invalid DigiDollar invoice for the active network."),
+                           CClientUIInterface::MSG_ERROR);
+        }
         return;
     }
 
@@ -225,7 +259,7 @@ void PaymentServer::handleURIOrFile(const QString& s)
         // normal URI
         {
             SendCoinsRecipient recipient;
-            if (GUIUtil::parseDigiByteURI(s, &recipient))
+            if (PaymentLinks::ParseDigiByte(s, recipient))
             {
                 std::string error_msg;
                 const CTxDestination dest = DecodeDestination(recipient.address.toStdString(), error_msg);
@@ -253,13 +287,14 @@ void PaymentServer::handleURIOrFile(const QString& s)
         }
     }
 
-    if (QFile::exists(s)) // payment request file
-    {
+    if (QFile::exists(s)) {
         Q_EMIT message(tr("Payment request file handling"),
             tr("Cannot process payment request because BIP70 is not supported.\n"
                "Due to widespread security flaws in BIP70 it's strongly recommended that any merchant instructions to switch wallets be ignored.\n"
                "If you are receiving this error you should request the merchant provide a BIP21 compatible URI."),
             CClientUIInterface::ICON_WARNING);
+    } else {
+        Q_EMIT message(tr("Payment link"), tr("Unsupported payment link."), CClientUIInterface::ICON_WARNING);
     }
 }
 

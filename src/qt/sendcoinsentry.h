@@ -37,6 +37,8 @@ public:
 
     /** Return whether the entry is still empty and unedited */
     bool isClear();
+    void setPrivacy(bool privacy);
+    void setCompactSenderMessage(bool compact);
 
     void setValue(const SendCoinsRecipient &value);
     void setAddress(const QString &address);
@@ -54,6 +56,7 @@ public Q_SLOTS:
     void checkSubtractFeeFromAmount();
 
 Q_SIGNALS:
+    void paymentLinkPasted(const QString& uri);
     void removeEntry(SendCoinsEntry *entry);
     void useAvailableBalance(SendCoinsEntry* entry);
     void payAmountChanged();
@@ -73,6 +76,8 @@ protected:
 private:
     SendCoinsRecipient recipient;
     Ui::SendCoinsEntry *ui;
+    QWidget* m_sender_message{nullptr};
+    bool m_privacy{false};
     WalletModel* model{nullptr};
     const PlatformStyle *platformStyle;
 

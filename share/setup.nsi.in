@@ -88,6 +88,21 @@ Section -Main SEC0000
     WriteRegStr HKCU "${REGKEY}\Components" Main 1
 SectionEnd
 
+!macro RegisterPaymentScheme Scheme Label
+    ReadRegStr $R0 HKCR "${Scheme}\shell\open\command" ""
+    StrCmp $R0 "" 0 +5
+    WriteRegStr HKCR "${Scheme}" "URL Protocol" ""
+    WriteRegStr HKCR "${Scheme}" "" "URL:${Label}"
+    WriteRegStr HKCR "${Scheme}\DefaultIcon" "" "$INSTDIR\@DIGIBYTE_GUI_NAME@@EXEEXT@"
+    WriteRegStr HKCR "${Scheme}\shell\open\command" "" '"$INSTDIR\@DIGIBYTE_GUI_NAME@@EXEEXT@" "%1"'
+!macroend
+
+!macro UnregisterPaymentScheme Scheme
+    ReadRegStr $R0 HKCR "${Scheme}\shell\open\command" ""
+    StrCmp $R0 '"$INSTDIR\@DIGIBYTE_GUI_NAME@@EXEEXT@" "%1"' 0 +2
+    DeleteRegKey HKCR "${Scheme}"
+!macroend
+
 Section -post SEC0001
     WriteRegStr HKCU "${REGKEY}" Path $INSTDIR
     SetOutPath $INSTDIR
@@ -106,10 +121,8 @@ Section -post SEC0001
     WriteRegStr HKCU "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$(^Name)" UninstallString $INSTDIR\uninstall.exe
     WriteRegDWORD HKCU "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$(^Name)" NoModify 1
     WriteRegDWORD HKCU "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$(^Name)" NoRepair 1
-    WriteRegStr HKCR "@PACKAGE_TARNAME@" "URL Protocol" ""
-    WriteRegStr HKCR "@PACKAGE_TARNAME@" "" "URL:DigiByte"
-    WriteRegStr HKCR "@PACKAGE_TARNAME@\DefaultIcon" "" $INSTDIR\@DIGIBYTE_GUI_NAME@@EXEEXT@
-    WriteRegStr HKCR "@PACKAGE_TARNAME@\shell\open\command" "" '"$INSTDIR\@DIGIBYTE_GUI_NAME@@EXEEXT@" "%1"'
+    !insertmacro RegisterPaymentScheme "@PACKAGE_TARNAME@" "DigiByte"
+    !insertmacro RegisterPaymentScheme "digidollar" "DigiDollar"
 SectionEnd
 
 # Macro for selecting uninstaller sections
@@ -149,7 +162,8 @@ Section -un.post UNSEC0001
     DeleteRegValue HKCU "${REGKEY}" Path
     DeleteRegKey /IfEmpty HKCU "${REGKEY}\Components"
     DeleteRegKey /IfEmpty HKCU "${REGKEY}"
-    DeleteRegKey HKCR "@PACKAGE_TARNAME@"
+    !insertmacro UnregisterPaymentScheme "@PACKAGE_TARNAME@"
+    !insertmacro UnregisterPaymentScheme "digidollar"
     RmDir /REBOOTOK $SMPROGRAMS\$StartMenuGroup
     RmDir /REBOOTOK $INSTDIR
     Push $R0
