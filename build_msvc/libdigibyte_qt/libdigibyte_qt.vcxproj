@@ -5,6 +5,8 @@
   <PropertyGroup Label="Globals">
     <ProjectGuid>{2B4ABFF8-D1FD-4845-88C9-1F3C0A6512BF}</ProjectGuid>
     <ConfigurationType>StaticLibrary</ConfigurationType>
+    <!-- Match the wallet configuration in digibyte_config.h.in when generating Qt meta-objects. -->
+    <MOC_DEFINES>$(MOC_DEFINES) -DENABLE_WALLET=1</MOC_DEFINES>
   </PropertyGroup>
   <ItemGroup>
     <ClCompile Include="..\..\src\qt\addressbookpage.cpp" />
